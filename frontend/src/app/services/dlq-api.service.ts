@@ -9,7 +9,23 @@ export interface DlqMessage {
   key: string;
   value: string;
   timestamp: number;
-  headers: Record<string, string>;
+  headers: Record<string, string | null>;
+}
+export interface PartitionSummary {
+  partition: number;
+  beginningOffset: number;
+  endOffset: number;
+  messageCount: number;
+}
+export interface MessagePage {
+  topic: string;
+  partition: number;
+  fromOffset: number;
+  nextOffset: number;
+  beginningOffset: number;
+  endOffset: number;
+  hasMore: boolean;
+  messages: DlqMessage[];
 }
 export interface TransformPreviewResponse {
   input: string;
@@ -31,20 +47,25 @@ export class DlqApiService {
   private zone = inject(NgZone);
   private baseUrl = 'http://localhost:8080/dlq';
 
+  getPartitions(bootstrapServers: string, topic: string): Observable<PartitionSummary[]> {
+    const params = new HttpParams().set('bootstrapServers', bootstrapServers);
+    return this.http.get<PartitionSummary[]>(`${this.baseUrl}/${encodeURIComponent(topic)}/partitions`, { params });
+  }
+
   getMessages(
     bootstrapServers: string,
     topic: string,
     partition: number = 0,
     fromOffset: number = 0,
-    limit: number = 10
-  ): Observable<DlqMessage[]> {
+    limit: number = 50
+  ): Observable<MessagePage> {
     const params = new HttpParams()
       .set('bootstrapServers', bootstrapServers)
       .set('partition', partition.toString())
       .set('fromOffset', fromOffset.toString())
       .set('limit', limit.toString());
 
-    return this.http.get<DlqMessage[]>(`${this.baseUrl}/${topic}/messages`, { params });
+    return this.http.get<MessagePage>(`${this.baseUrl}/${encodeURIComponent(topic)}/messages`, { params });
   }
 
   previewTransform(expression: string, sampleMessage: string): Observable<TransformPreviewResponse> {
@@ -70,38 +91,6 @@ export class DlqApiService {
 
   executeRedrive(request: RedriveRequest): Observable<RedriveSummary> {
     return this.http.post<RedriveSummary>(`${this.baseUrl}/redrive`, request);
-  }
-
-  streamMessages(
-    bootstrapServers: string,
-    topic: string,
-    partition: number = 0,
-    fromOffset: number = 0
-  ): Observable<any> {
-    return new Observable<any>(observer => {
-      const url = `${this.baseUrl}/${topic}/messages/stream?bootstrapServers=${encodeURIComponent(bootstrapServers)}&partition=${partition}&fromOffset=${fromOffset}`;
-      const eventSource = new EventSource(url);
-
-      eventSource.onmessage = (event) => {
-        try {
-          const message = JSON.parse(event.data);
-          this.zone.run(() => observer.next({ type: 'message', data: message }));
-        } catch (e) {
-          console.error('Error parsing SSE message', e);
-        }
-      };
-
-      eventSource.addEventListener('connected', (event: any) => {
-        this.zone.run(() => observer.next({ type: 'connected', data: event.data }));
-      });
-
-      eventSource.onerror = (error) => {
-        eventSource.close();
-        this.zone.run(() => observer.complete());
-      };
-
-      return () => eventSource.close();
-    });
   }
 
   streamRedrive(request: RedriveRequest): Observable<any> {

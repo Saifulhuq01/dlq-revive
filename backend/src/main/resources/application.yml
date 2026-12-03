@@ -1,5 +1,8 @@
 server:
   port: 8080
+  error:
+    # Our ResponseStatusException reasons ("Topic 'x' does not exist") are safe to show in the UI.
+    include-message: always
 
 spring:
   application:

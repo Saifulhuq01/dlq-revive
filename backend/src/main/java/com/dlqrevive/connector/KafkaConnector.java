@@ -47,6 +47,8 @@ public class KafkaConnector {
         props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, "100"); // Hard cap
+        // Browsing must never create topics as a side effect of a metadata lookup.
+        props.put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, "false");
 
         log.info("Creating read-only Kafka consumer for brokers: {}", bootstrapServers);
         return new KafkaConsumer<>(props);
