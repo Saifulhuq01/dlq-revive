@@ -35,6 +35,7 @@ class IdempotencyGuardTest {
 
     private static final String DLQ = "payments.dlq";
     private static final String TARGET = "payments.retry";
+    private static final String TOPIC_ID = "AAAAAAAAAAAAAAAAAAAAAA";
 
     private JdbcTemplate jdbc;
     private IdempotencyGuard guard;
@@ -55,6 +56,10 @@ class IdempotencyGuardTest {
         new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(jdbc.getDataSource());
     }
 
+    private static RedriveKey key(long offset, String target) {
+        return new RedriveKey(DLQ, TOPIC_ID, 0, offset, target);
+    }
+
     private String status(long offset, String target) {
         return jdbc.queryForObject(
                 "SELECT status FROM redrive_log WHERE topic = ? AND partition = 0 AND \"offset\" = ? AND target_topic = ?",
@@ -64,48 +69,48 @@ class IdempotencyGuardTest {
     @Test
     @DisplayName("first claim wins; a second claim while PENDING is IN_PROGRESS")
     void claim_thenInProgress() {
-        assertThat(guard.claim(DLQ, 0, 1L, TARGET, "u")).isEqualTo(ClaimResult.CLAIMED);
-        assertThat(guard.claim(DLQ, 0, 1L, TARGET, "u")).isEqualTo(ClaimResult.IN_PROGRESS);
+        assertThat(guard.claim(key(1L, TARGET), "u")).isEqualTo(ClaimResult.CLAIMED);
+        assertThat(guard.claim(key(1L, TARGET), "u")).isEqualTo(ClaimResult.IN_PROGRESS);
         assertThat(status(1L, TARGET)).isEqualTo("PENDING");
     }
 
     @Test
     @DisplayName("DONE messages are never redriven again")
     void done_isSkipped() {
-        guard.claim(DLQ, 0, 2L, TARGET, "u");
-        guard.markDone(DLQ, 0, 2L, TARGET);
+        guard.claim(key(2L, TARGET), "u");
+        guard.markDone(key(2L, TARGET));
 
-        assertThat(guard.claim(DLQ, 0, 2L, TARGET, "u")).isEqualTo(ClaimResult.ALREADY_DONE);
+        assertThat(guard.claim(key(2L, TARGET), "u")).isEqualTo(ClaimResult.ALREADY_DONE);
         assertThat(status(2L, TARGET)).isEqualTo("DONE");
     }
 
     @Test
     @DisplayName("a FAILED send can be retried (old code skipped it forever)")
     void failed_isRetryable() {
-        guard.claim(DLQ, 0, 3L, TARGET, "u");
-        guard.markFailed(DLQ, 0, 3L, TARGET, "broker unavailable");
+        guard.claim(key(3L, TARGET), "u");
+        guard.markFailed(key(3L, TARGET), "broker unavailable");
 
         assertThat(status(3L, TARGET)).isEqualTo("FAILED");
-        assertThat(guard.claim(DLQ, 0, 3L, TARGET, "u")).isEqualTo(ClaimResult.CLAIMED);
+        assertThat(guard.claim(key(3L, TARGET), "u")).isEqualTo(ClaimResult.CLAIMED);
         assertThat(status(3L, TARGET)).isEqualTo("PENDING");
     }
 
     @Test
     @DisplayName("a PENDING claim abandoned by a crashed pod becomes retryable after the stale window")
     void stalePending_isReclaimed() {
-        guard.claim(DLQ, 0, 4L, TARGET, "u");
+        guard.claim(key(4L, TARGET), "u");
         jdbc.update("UPDATE redrive_log SET updated_at = NOW() - INTERVAL '1 hour' WHERE \"offset\" = 4");
 
-        assertThat(guard.claim(DLQ, 0, 4L, TARGET, "u")).isEqualTo(ClaimResult.CLAIMED);
+        assertThat(guard.claim(key(4L, TARGET), "u")).isEqualTo(ClaimResult.CLAIMED);
     }
 
     @Test
     @DisplayName("the same DLQ message can be redriven to a different target topic")
     void differentTarget_isIndependent() {
-        guard.claim(DLQ, 0, 5L, TARGET, "u");
-        guard.markDone(DLQ, 0, 5L, TARGET);
+        guard.claim(key(5L, TARGET), "u");
+        guard.markDone(key(5L, TARGET));
 
-        assertThat(guard.claim(DLQ, 0, 5L, "payments.v2", "u")).isEqualTo(ClaimResult.CLAIMED);
+        assertThat(guard.claim(key(5L, "payments.v2"), "u")).isEqualTo(ClaimResult.CLAIMED);
     }
 
     @Test
@@ -117,7 +122,7 @@ class IdempotencyGuardTest {
         List<Future<ClaimResult>> results = new ArrayList<>();
         Callable<ClaimResult> task = () -> {
             start.await();
-            return guard.claim(DLQ, 0, 6L, TARGET, "u");
+            return guard.claim(key(6L, TARGET), "u");
         };
         for (int i = 0; i < threads; i++) {
             results.add(pool.submit(task));
@@ -146,6 +151,20 @@ class IdempotencyGuardTest {
         applySchema(); // idempotent
 
         assertThat(status(7L, "")).isEqualTo("DONE");
-        assertThat(guard.claim(DLQ, 0, 7L, TARGET, "u")).isEqualTo(ClaimResult.CLAIMED);
+        assertThat(guard.claim(key(7L, TARGET), "u")).isEqualTo(ClaimResult.CLAIMED);
+        Integer keyColumns = jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns " +
+                "WHERE table_name = 'redrive_log' AND column_name = 'source_topic_id'", Integer.class);
+        assertThat(keyColumns).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a deleted-and-recreated topic (new topic ID) is not mistaken for the old one")
+    void recreatedTopic_isIndependent() {
+        guard.claim(key(8L, TARGET), "u");
+        guard.markDone(key(8L, TARGET));
+
+        RedriveKey sameOffsetNewTopic = new RedriveKey(DLQ, "BBBBBBBBBBBBBBBBBBBBBB", 0, 8L, TARGET);
+        assertThat(guard.claim(sameOffsetNewTopic, "u")).isEqualTo(ClaimResult.CLAIMED);
+        assertThat(guard.claim(key(8L, TARGET), "u")).isEqualTo(ClaimResult.ALREADY_DONE);
     }
 }

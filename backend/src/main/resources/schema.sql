@@ -21,11 +21,16 @@ ALTER TABLE redrive_log ADD COLUMN IF NOT EXISTS status VARCHAR(16) NOT NULL DEF
 ALTER TABLE redrive_log ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT NOW();
 ALTER TABLE redrive_log ADD COLUMN IF NOT EXISTS last_error VARCHAR(1000);
 
--- Old key was (topic, partition, offset); the idempotency key now includes the target topic.
+-- Kafka topic ID of the source topic: a deleted-and-recreated topic restarts its offsets at 0,
+-- so (topic name, offset) alone would wrongly match messages from the old topic.
+ALTER TABLE redrive_log ADD COLUMN IF NOT EXISTS source_topic_id VARCHAR(64) NOT NULL DEFAULT '';
+
+-- Key history: (topic, partition, offset) -> + target_topic -> + source_topic_id.
 ALTER TABLE redrive_log DROP CONSTRAINT IF EXISTS redrive_log_topic_partition_offset_key;
 DROP INDEX IF EXISTS idx_redrive_log_lookup;
-CREATE UNIQUE INDEX IF NOT EXISTS uq_redrive_log_message_target
-    ON redrive_log(topic, partition, "offset", target_topic);
+DROP INDEX IF EXISTS uq_redrive_log_message_target;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_redrive_log_key
+    ON redrive_log(topic, source_topic_id, partition, "offset", target_topic);
 
 CREATE TABLE IF NOT EXISTS transform_templates (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

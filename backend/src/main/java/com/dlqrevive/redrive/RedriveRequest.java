@@ -1,7 +1,9 @@
 package com.dlqrevive.redrive;
 
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -10,6 +12,8 @@ import java.util.List;
 
 @Data
 @Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class RedriveRequest {
     @NotBlank(message = "Bootstrap servers are required")
     private String bootstrapServers;

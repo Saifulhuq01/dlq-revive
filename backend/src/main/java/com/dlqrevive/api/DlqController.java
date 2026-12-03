@@ -83,21 +83,6 @@ public class DlqController {
         return redriveEngine.executeRedrive(request);
     }
 
-    @GetMapping(value = "/{topic}/messages/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter streamMessages(
-            @PathVariable String topic,
-            @RequestParam String bootstrapServers,
-            @RequestParam(defaultValue = "0") int partition,
-            @RequestParam(defaultValue = "0") long fromOffset) {
-
-        log.info("REST request to stream messages from topic: {}, partition: {}, fromOffset: {}",
-                topic, partition, fromOffset);
-
-        auditLogger.logBrowse(topic, partition, fromOffset, "api-user");
-
-        return dlqReader.streamMessages(bootstrapServers, topic, partition, fromOffset);
-    }
-
     @PostMapping(value = "/redrive/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter executeRedriveStream(@Valid @RequestBody RedriveRequest request) {
         log.info("REST request to stream redrive {} messages to topic: {}",

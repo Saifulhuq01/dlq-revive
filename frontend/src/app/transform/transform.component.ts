@@ -179,9 +179,7 @@ export class TransformComponent implements OnInit {
       messages: [{
         topic: this.selectedMessage.topic,
         partition: this.selectedMessage.partition,
-        offset: this.selectedMessage.offset,
-        key: this.selectedMessage.key,
-        value: this.selectedMessage.value
+        offset: this.selectedMessage.offset
       }],
       user: 'api-user',
       sessionId: 'session-' + Date.now()
@@ -196,6 +194,8 @@ export class TransformComponent implements OnInit {
       next: (event: any) => {
         if (event.type === 'progress') {
           this.redriveProgress = event.data;
+        } else if (event.type === 'error') {
+          this.redriveError = event.data?.message || 'Redrive aborted';
         } else if (event.type === 'complete') {
           this.redriveSummary = event.data;
           this.isRedriving = false;
@@ -209,7 +209,7 @@ export class TransformComponent implements OnInit {
       error: (err) => {
         this.isRedriving = false;
         console.error('Redrive stream error', err);
-        this.redriveError = 'Redrive failed stream: ' + (err.message || 'Unknown error');
+        this.redriveError = err.message || 'Redrive failed';
         this.cdr.detectChanges();
       },
       complete: () => {
