@@ -10,12 +10,15 @@ import { MatTableModule } from '@angular/material/table';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { DlqApiService, DlqMessage, PartitionSummary, apiErrorMessage } from '../services/dlq-api.service';
 import { ConnectionConfig, ConnectionService } from '../services/connection.service';
 
 /**
  * Paginated DLQ browser: pick a partition, read it page by page using the
  * nextOffset/hasMore returned by the backend (never streams the whole topic).
+ * Messages can be selected (across pages and partitions) for transform + redrive;
+ * a whole partition goes to a background job instead.
  */
 @Component({
   selector: 'app-browse',
@@ -29,6 +32,7 @@ import { ConnectionConfig, ConnectionService } from '../services/connection.serv
     MatProgressSpinnerModule,
     MatFormFieldModule,
     MatSelectModule,
+    MatCheckboxModule,
   ],
   templateUrl: './browse.component.html',
   styleUrl: './browse.component.scss'
@@ -39,7 +43,9 @@ export class BrowseComponent implements OnInit, OnDestroy {
   private router = inject(Router);
 
   readonly pageSize = 50;
-  readonly displayedColumns = ['offset', 'partition', 'key', 'value', 'timestamp', 'actions'];
+  /** Must match max-messages-per-request on the server (default 1000). */
+  readonly maxSelection = 1000;
+  readonly displayedColumns = ['select', 'offset', 'partition', 'key', 'value', 'timestamp', 'actions'];
 
   readonly topicName = signal('');
   readonly partitions = signal<PartitionSummary[]>([]);
@@ -49,6 +55,15 @@ export class BrowseComponent implements OnInit, OnDestroy {
   readonly hasMore = signal(false);
   readonly isLoading = signal(false);
   readonly error = signal<string | null>(null);
+  /** Selected messages keyed by "partition:offset". */
+  readonly selection = signal<Map<string, DlqMessage>>(new Map());
+  readonly selectedCount = computed(() => this.selection().size);
+  readonly allLoadedSelected = computed(
+    () => this.messages().length > 0 && this.messages().every(m => this.selection().has(keyOf(m)))
+  );
+  readonly someLoadedSelected = computed(
+    () => !this.allLoadedSelected() && this.messages().some(m => this.selection().has(keyOf(m)))
+  );
 
   readonly selectedSummary = computed(
     () => this.partitions().find(p => p.partition === this.selectedPartition()) ?? null
@@ -148,13 +163,70 @@ export class BrowseComponent implements OnInit, OnDestroy {
     this.isLoading.set(false);
   }
 
+  isSelected(msg: DlqMessage): boolean {
+    return this.selection().has(keyOf(msg));
+  }
+
+  toggle(msg: DlqMessage) {
+    this.selection.update(current => {
+      const next = new Map(current);
+      if (next.has(keyOf(msg))) {
+        next.delete(keyOf(msg));
+      } else if (next.size < this.maxSelection) {
+        next.set(keyOf(msg), msg);
+      }
+      return next;
+    });
+  }
+
+  /** Selects every loaded message in this partition, or clears them if all are selected. */
+  toggleAllLoaded() {
+    const selectAll = !this.allLoadedSelected();
+    this.selection.update(current => {
+      const next = new Map(current);
+      for (const m of this.messages()) {
+        if (!selectAll) {
+          next.delete(keyOf(m));
+        } else if (next.size < this.maxSelection) {
+          next.set(keyOf(m), m);
+        }
+      }
+      return next;
+    });
+  }
+
+  clearSelection() {
+    this.selection.set(new Map());
+  }
+
+  /** Opens Transform with the selected messages, in partition/offset order. */
+  transformSelected() {
+    const selected = [...this.selection().values()]
+      .sort((a, b) => a.partition - b.partition || a.offset - b.offset);
+    if (selected.length === 0) return;
+    this.connectionService.setSelectedMessages(selected);
+    this.router.navigate(['/transform']);
+  }
+
+  /** Opens Jobs with this partition prefilled. */
+  redrivePartitionAsJob() {
+    const partition = this.selectedPartition();
+    this.router.navigate(['/jobs'], {
+      queryParams: { topic: this.topicName(), ...(partition !== null ? { partition } : {}) },
+    });
+  }
+
   truncateValue(value: string | null): string {
     if (!value) return '';
     return value.length > 100 ? value.substring(0, 100) + '...' : value;
   }
 
   transform(msg: DlqMessage) {
-    this.connectionService.setSelectedMessage(msg);
+    this.connectionService.setSelectedMessages([msg]);
     this.router.navigate(['/transform']);
   }
+}
+
+function keyOf(msg: DlqMessage): string {
+  return `${msg.partition}:${msg.offset}`;
 }

@@ -108,8 +108,8 @@ Every API call needs a user (HTTP Basic). There are three roles; each includes t
 | Role | Can |
 |---|---|
 | `VIEWER` | list clusters and topics, browse messages, preview transforms, read templates and the audit trail |
-| `OPERATOR` | + redrive messages, save and delete templates |
-| `ADMIN` | + everything else |
+| `OPERATOR` | + redrive messages, start/cancel/retry redrive jobs, save templates and delete their own |
+| `ADMIN` | + delete anyone's template, everything else |
 
 A built-in `admin` user (role `ADMIN`) always exists unless you define a user with that name.
 Its password is `DLQ_REVIVE_ADMIN_PASSWORD`; if that is empty, a random password is generated
@@ -136,6 +136,31 @@ Passwords may be plain text (hashed at startup) or pre-hashed with a `{bcrypt}` 
 
 The audit trail and the redrive log always record the signed-in user — the API ignores any
 user name a client sends.
+
+## Redrive jobs and limits
+
+Selecting messages in the UI (or listing them in `POST /dlq/redrive`) is meant for tens or
+hundreds of messages. For a whole DLQ, some partitions or an offset range, start a **redrive
+job** (Jobs page, or `POST /dlq/jobs`):
+
+- The range is fixed when the job starts (`fromOffset`..`toOffset`, inclusive, clamped to what
+  is still in the topic); messages arriving later are not included.
+- `filter` is a JSONata predicate; only messages for which it is true are redriven.
+- `dryRun: true` produces nothing: it reports how many messages would be produced or skipped
+  and shows a few before/after samples.
+- Jobs run in the backend, so closing the browser does not stop them. Every message goes
+  through the same idempotency log as an interactive redrive, so **retrying** a cancelled,
+  failed or interrupted job only redrives what is missing.
+- If the backend restarts while a job runs, the job is marked `INTERRUPTED`; retry it.
+
+| Property | Default | |
+|---|---|---|
+| `dlq-revive.limits.max-messages-per-request` | `1000` | Messages in one `POST /dlq/redrive` call; more → use a job (`0` = unlimited) |
+| `dlq-revive.limits.max-messages-per-job` | `0` | A job covering more messages fails before producing anything (`0` = unlimited) |
+| `dlq-revive.limits.job-threads` | `2` | Jobs running at the same time; more are queued |
+| `dlq-revive.limits.max-templates` | `0` | Saved templates in total (`0` = unlimited) |
+
+As environment variables: `DLQREVIVE_LIMITS_MAXMESSAGESPERREQUEST`, `DLQREVIVE_LIMITS_JOBTHREADS`, etc.
 
 ## Database
 

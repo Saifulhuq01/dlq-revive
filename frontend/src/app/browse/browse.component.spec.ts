@@ -109,4 +109,45 @@ describe('BrowseComponent', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/connect']);
     expect(api.getPartitions).not.toHaveBeenCalled();
   });
+
+  it('selects messages across pages and partitions and hands them to Transform in order', () => {
+    api.getPartitions.mockReturnValue(of(partitions));
+    api.getMessages
+      .mockReturnValueOnce(of(page(1, [10, 11, 12], 13, false)))
+      .mockReturnValueOnce(of(page(2, [0], 1, false)));
+
+    const c = create();
+    c.toggle(c.messages()[2]);
+    c.toggle(c.messages()[0]);
+    c.selectPartition(2);
+    c.toggleAllLoaded();
+
+    expect(c.selectedCount()).toBe(3);
+    expect(c.allLoadedSelected()).toBe(true);
+    c.transformSelected();
+
+    expect(connection.selectedMessages().map(m => `${m.partition}:${m.offset}`)).toEqual(['1:10', '1:12', '2:0']);
+    expect(router.navigate).toHaveBeenCalledWith(['/transform']);
+  });
+
+  it('toggling a selected message unselects it', () => {
+    api.getPartitions.mockReturnValue(of(partitions));
+    api.getMessages.mockReturnValue(of(page(1, [10, 11], 12, false)));
+
+    const c = create();
+    c.toggle(c.messages()[0]);
+    c.toggle(c.messages()[0]);
+
+    expect(c.selectedCount()).toBe(0);
+    expect(c.someLoadedSelected()).toBe(false);
+  });
+
+  it('opens Jobs with the current partition prefilled', () => {
+    api.getPartitions.mockReturnValue(of(partitions));
+    api.getMessages.mockReturnValue(of(page(1, [10], 11, false)));
+
+    create().redrivePartitionAsJob();
+
+    expect(router.navigate).toHaveBeenCalledWith(['/jobs'], { queryParams: { topic: 'payments.dlq', partition: 1 } });
+  });
 });

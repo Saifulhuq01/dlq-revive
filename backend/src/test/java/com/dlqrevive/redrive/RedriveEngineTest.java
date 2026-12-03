@@ -3,6 +3,7 @@ package com.dlqrevive.redrive;
 import com.dlqrevive.audit.AuditLogger;
 import com.dlqrevive.cluster.ClusterRegistry;
 import com.dlqrevive.cluster.KafkaCluster;
+import com.dlqrevive.config.LimitsProperties;
 import com.dlqrevive.redrive.IdempotencyGuard.ClaimResult;
 import com.dlqrevive.transform.JsonataEngine;
 import com.dlqrevive.transform.TransformationException;
@@ -60,8 +61,10 @@ class RedriveEngineTest {
 
     @BeforeEach
     void setUp() {
+        LimitsProperties limits = new LimitsProperties();
+        limits.setMaxMessagesPerRequest(100);
         engine = new RedriveEngine(guard, jsonata, audit, source,
-                ClusterRegistry.of(new KafkaCluster("local", "localhost:9092", null)), cluster -> producer);
+                ClusterRegistry.of(new KafkaCluster("local", "localhost:9092", null)), limits, cluster -> producer);
         when(source.topicIds(any(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID, TARGET, "target-id"));
         when(source.fetch(any(), anyCollection())).thenAnswer(inv -> {
             Collection<RedriveMessage> asked = inv.getArgument(1);
@@ -347,8 +350,8 @@ class RedriveEngineTest {
     }
 
     @Test
-    @DisplayName("throws 402 when message count exceeds 100")
-    void rejectsBulkRedrive_over100messages() {
+    @DisplayName("rejects a request over the configured message limit with 400, pointing at jobs")
+    void rejectsRequestOverLimit() {
         List<RedriveMessage> messages = new ArrayList<>();
         for (int i = 0; i < 101; i++) {
             messages.add(msg(i));
@@ -356,7 +359,11 @@ class RedriveEngineTest {
         RedriveRequest request = request(null);
         request.setMessages(messages);
 
-        assertThatThrownBy(() -> engine.executeRedrive(request, "api-user")).hasMessageContaining("Free tier limit");
+        assertThatThrownBy(() -> engine.executeRedrive(request, "api-user"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getReason()).contains("limit is 100").contains("/dlq/jobs");
+                });
         verify(producer, never()).send(any());
     }
 }

@@ -37,7 +37,7 @@ import java.util.Set;
  *
  * <ul>
  *   <li>VIEWER: all GETs, transform preview</li>
- *   <li>OPERATOR: + redrive, template changes</li>
+ *   <li>OPERATOR: + redrive (incl. jobs), template changes</li>
  *   <li>ADMIN: + everything else</li>
  * </ul>
  */
@@ -61,9 +61,10 @@ public class SecurityConfig {
                                 problem(objectMapper, req, res, HttpStatus.UNAUTHORIZED, "Sign in to use DLQ Revive."))
                         .accessDeniedHandler((req, res, e) ->
                                 problem(objectMapper, req, res, HttpStatus.FORBIDDEN,
-                                        "Your role does not allow this. Redrive and template changes need OPERATOR.")))
+                                        "Your role does not allow this. Redrive, jobs and template changes need OPERATOR.")))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/dlq/redrive", "/dlq/redrive/**").hasRole("OPERATOR")
+                        .requestMatchers(HttpMethod.POST, "/dlq/jobs", "/dlq/jobs/**").hasRole("OPERATOR")
                         .requestMatchers(HttpMethod.POST, "/dlq/templates/**", "/dlq/templates").hasRole("OPERATOR")
                         .requestMatchers(HttpMethod.PUT, "/dlq/templates/**").hasRole("OPERATOR")
                         .requestMatchers(HttpMethod.DELETE, "/dlq/templates/**").hasRole("OPERATOR")

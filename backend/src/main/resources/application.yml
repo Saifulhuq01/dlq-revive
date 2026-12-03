@@ -27,6 +27,15 @@ dlq-revive:
     local:
       bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
+  limits:
+    # Messages in one interactive redrive request. Whole partitions / offset ranges: redrive jobs.
+    max-messages-per-request: 1000
+    # 0 = unlimited
+    max-messages-per-job: 0
+    max-templates: 0
+    # Redrive jobs that run at the same time; more are queued.
+    job-threads: 2
+
   security:
     # Password of the built-in "admin" user. When empty, one is generated and logged at startup.
     # Add more users (VIEWER / OPERATOR / ADMIN) under dlq-revive.security.users — see

@@ -33,7 +33,7 @@ import { DlqApiService, AuditEntry, apiErrorMessage } from '../services/dlq-api.
 export class AuditComponent implements OnInit {
   private dlqApi = inject(DlqApiService);
 
-  readonly actions = ['BROWSE', 'PREVIEW', 'REDRIVE', 'TEMPLATE_SAVE', 'TEMPLATE_DELETE'];
+  readonly actions = ['BROWSE', 'PREVIEW', 'REDRIVE', 'REDRIVE_JOB', 'DRY_RUN', 'TEMPLATE_SAVE', 'TEMPLATE_DELETE'];
   readonly displayedColumns = ['timestamp', 'user', 'action', 'where', 'outcome', 'detail'];
 
   readonly entries = signal<AuditEntry[]>([]);

@@ -18,7 +18,7 @@ public class AuditLogger {
     private static final Logger log = LoggerFactory.getLogger(AuditLogger.class);
     private static final int MAX_DETAIL = 2000;
 
-    public enum Action { BROWSE, PREVIEW, REDRIVE, TEMPLATE_SAVE, TEMPLATE_DELETE }
+    public enum Action { BROWSE, PREVIEW, REDRIVE, REDRIVE_JOB, DRY_RUN, TEMPLATE_SAVE, TEMPLATE_DELETE }
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -33,6 +33,16 @@ public class AuditLogger {
         log.info("Audit: REDRIVE by {} on {} -> {}: requested={}, produced={}, skipped={}, failed={}, session={}{}",
                 user, cluster, targetTopic, requested, produced, skipped, failed, sessionId,
                 detail == null ? "" : " (" + detail + ")");
+    }
+
+    /** A finished background job (REDRIVE_JOB or DRY_RUN). For a dry run, produced = "would produce". */
+    public void logJob(Action action, String user, String cluster, String targetTopic, long total,
+                       long produced, long skipped, long failed, String jobId, String detail) {
+        write(action, user, cluster, targetTopic, (int) Math.min(total, Integer.MAX_VALUE),
+                (int) Math.min(produced, Integer.MAX_VALUE), (int) Math.min(skipped, Integer.MAX_VALUE),
+                (int) Math.min(failed, Integer.MAX_VALUE), jobId, detail);
+        log.info("Audit: {} {} by {} on {} -> {}: total={}, produced={}, skipped={}, failed={} ({})",
+                action, jobId, user, cluster, targetTopic, total, produced, skipped, failed, detail);
     }
 
     public void logBrowse(String user, String cluster, String topic, int partition, long fromOffset) {

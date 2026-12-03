@@ -2,116 +2,158 @@
   <mat-card class="transform-card">
     <mat-card-header>
       <mat-icon mat-card-avatar>transform</mat-icon>
-      <mat-card-title>Transform Message</mat-card-title>
+      <mat-card-title>Transform &amp; Redrive</mat-card-title>
       <mat-card-subtitle>
-        Topic: <strong>{{ selectedMessage?.topic }}</strong> | Partition: <strong>{{ selectedMessage?.partition }}</strong> | Offset: <strong>{{ selectedMessage?.offset }}</strong>
+        Topic <strong>{{ sample()?.topic }}</strong> ·
+        @if (messages().length === 1) {
+          partition <strong>{{ sample()?.partition }}</strong>, offset <strong>{{ sample()?.offset }}</strong>
+        } @else {
+          <strong>{{ messages().length }}</strong> selected messages (partition {{ partitionsLabel() }})
+        }
       </mat-card-subtitle>
     </mat-card-header>
 
     <mat-card-content>
       <div class="template-actions">
         <mat-form-field appearance="outline" class="template-select">
-          <mat-label>Saved Templates</mat-label>
-          <mat-select [(ngModel)]="selectedTemplateId" (selectionChange)="onTemplateSelected($event.value)">
-            <mat-option *ngFor="let t of templates" [value]="t.id">{{ t.name }}</mat-option>
-            <mat-option *ngIf="templates.length === 0" disabled>No templates saved</mat-option>
+          <mat-label>Saved templates</mat-label>
+          <mat-select [ngModel]="selectedTemplateId()" (ngModelChange)="onTemplateSelected($event)" name="template">
+            @for (t of templates(); track t.id) {
+              <mat-option [value]="t.id">{{ t.name }}@if (t.createdBy) { <span class="by"> · {{ t.createdBy }}</span> }</mat-option>
+            } @empty {
+              <mat-option disabled>No templates saved</mat-option>
+            }
           </mat-select>
         </mat-form-field>
-        
-        <button mat-stroked-button color="primary" class="save-btn" (click)="saveTemplate()" [disabled]="isSaving || !expression">
+
+        @if (canDeleteTemplate()) {
+          <button mat-icon-button (click)="deleteTemplate()" title="Delete this template" aria-label="Delete template">
+            <mat-icon>delete</mat-icon>
+          </button>
+        }
+        <button mat-stroked-button color="primary" class="save-btn" (click)="saveTemplate()"
+                [disabled]="isSaving() || !expression().trim() || !auth.canRedrive()"
+                [title]="auth.canRedrive() ? '' : 'Saving templates needs the OPERATOR role'">
           <mat-icon>save</mat-icon>
-          Save Template
+          Save template
         </button>
       </div>
 
       <div class="expression-container">
         <mat-form-field appearance="outline" class="full-width">
-          <mat-label>JSONata Expression</mat-label>
-          <input matInput [(ngModel)]="expression" placeholder="e.g. { 'newField': field }" (keyup.enter)="preview()">
-          <button mat-icon-button matSuffix (click)="copyExpression()" title="Copy Expression">
+          <mat-label>JSONata expression</mat-label>
+          <input matInput [ngModel]="expression()" (ngModelChange)="expression.set($event)"
+                 placeholder="e.g. $merge([$, {'currency': 'USD'}])" (keyup.enter)="preview()">
+          <button mat-icon-button matSuffix (click)="copyExpression()" title="Copy expression" aria-label="Copy expression">
             <mat-icon>content_copy</mat-icon>
           </button>
+          <mat-hint><code>$</code> = send the message unchanged</mat-hint>
         </mat-form-field>
-        <button mat-flat-button color="primary" class="preview-btn" (click)="preview()" [disabled]="isLoading || !expression">
-          <mat-icon *ngIf="!isLoading">play_arrow</mat-icon>
-          <mat-spinner *ngIf="isLoading" diameter="20"></mat-spinner>
+        <button mat-flat-button color="primary" class="preview-btn" (click)="preview()" [disabled]="isLoading() || !expression().trim()">
+          @if (isLoading()) { <mat-spinner diameter="20" /> } @else { <mat-icon>play_arrow</mat-icon> }
           Preview
         </button>
       </div>
 
-      <div *ngIf="errorMsg" class="error-banner">
-        <mat-icon>error</mat-icon>
-        {{ errorMsg }}
-      </div>
+      @if (errorMsg()) {
+        <div class="error-banner" role="alert">
+          <mat-icon>error</mat-icon>
+          {{ errorMsg() }}
+        </div>
+      }
+
+      @if (messages().length > 1) {
+        <mat-form-field appearance="outline" class="sample-select">
+          <mat-label>Preview against</mat-label>
+          <mat-select [value]="sampleIndex()" (selectionChange)="selectSample($event.value)">
+            @for (m of messages(); track $index) {
+              <mat-option [value]="$index">partition {{ m.partition }}, offset {{ m.offset }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+      }
 
       <div class="panels-container">
         <div class="panel">
-          <h3>Original Message</h3>
-          <textarea class="code-editor input-editor" readonly [value]="originalInput"></textarea>
+          <h3>Original message</h3>
+          <textarea class="code-editor input-editor" readonly [value]="originalInput()"></textarea>
         </div>
-        
+
         <div class="panel">
-          <h3>Transformed Output</h3>
-          <textarea class="code-editor output-editor" readonly [value]="transformedOutput" 
-                    [ngClass]="{'valid': isValid === true, 'invalid': isValid === false}"></textarea>
+          <h3>Transformed output</h3>
+          <textarea class="code-editor output-editor" readonly [value]="transformedOutput()"
+                    [ngClass]="{'valid': isValid() === true, 'invalid': isValid() === false}"></textarea>
         </div>
       </div>
 
-      <!-- Redrive Section -->
       <div class="redrive-section">
-        <h3>Redrive to Target Topic</h3>
+        <h3>Redrive {{ messages().length === 1 ? 'this message' : 'all ' + messages().length + ' selected messages' }}</h3>
+        <p class="role-hint">
+          Each message keeps its key and headers; the transform is applied to its value. Messages
+          already redriven to the same target are skipped. For a whole partition or offset range,
+          use a <a routerLink="/jobs">redrive job</a>.
+        </p>
         @if (!auth.canRedrive()) {
           <p class="role-hint">You are signed in as a viewer. Ask an admin for the OPERATOR role to redrive.</p>
         }
         <div class="redrive-controls">
           <mat-form-field appearance="outline" class="target-topic-field">
-            <mat-label>Target Topic</mat-label>
-            <input matInput [(ngModel)]="targetTopic" placeholder="e.g. payments.retry">
+            <mat-label>Target topic</mat-label>
+            <input matInput [ngModel]="targetTopic()" (ngModelChange)="targetTopic.set($event)" placeholder="e.g. payments.retry">
           </mat-form-field>
 
-          <button mat-flat-button color="warn" class="redrive-btn" 
-                  (click)="executeRedrive()" 
-                  [disabled]="isRedriving || !targetTopic || !auth.canRedrive()"
+          <button mat-flat-button color="warn" class="redrive-btn"
+                  (click)="executeRedrive()"
+                  [disabled]="isRedriving() || !targetTopic().trim() || !auth.canRedrive()"
                   [title]="auth.canRedrive() ? '' : 'Redrive needs the OPERATOR role'">
-            <mat-icon *ngIf="!isRedriving">replay</mat-icon>
-            <mat-spinner *ngIf="isRedriving" diameter="20"></mat-spinner>
-            Redrive
+            @if (isRedriving()) { <mat-spinner diameter="20" /> } @else { <mat-icon>replay</mat-icon> }
+            Redrive {{ messages().length > 1 ? messages().length : '' }}
           </button>
         </div>
 
-        <div *ngIf="redriveProgress && !redriveSummary && isRedriving" class="redrive-progress">
-          <div class="progress-header">
-            <mat-icon class="spin-icon">sync</mat-icon>
-            <span>Live Progress: {{ redriveProgress.status }}</span>
-            <span *ngIf="redriveProgress.reason" class="progress-reason">({{ redriveProgress.reason }})</span>
+        @if (isRedriving() && redriveProgress(); as p) {
+          <div class="redrive-progress">
+            <div class="progress-header">
+              <mat-icon class="spin-icon">sync</mat-icon>
+              <span>{{ p.status }}</span>
+              @if (p.reason) { <span class="progress-reason">({{ p.reason }})</span> }
+            </div>
+            @if (messages().length > 1) {
+              <mat-progress-bar mode="determinate" [value]="progressPercent()" />
+            }
+            <div class="progress-stats">
+              <span class="stat produced">Produced: <strong>{{ p.produced }}</strong></span>
+              <span class="stat skipped">Skipped: <strong>{{ p.skipped }}</strong></span>
+              <span class="stat failed">Failed: <strong>{{ p.failed }}</strong></span>
+            </div>
           </div>
-          <div class="progress-stats">
-            <span class="stat produced">Produced: <strong>{{ redriveProgress.produced }}</strong></span>
-            <span class="stat skipped">Skipped: <strong>{{ redriveProgress.skipped }}</strong></span>
-            <span class="stat failed">Failed: <strong>{{ redriveProgress.failed }}</strong></span>
+        }
+
+        @if (redriveSummary(); as s) {
+          <div class="redrive-result" [ngClass]="s.failed ? 'error-result' : 'success-result'">
+            <mat-icon>{{ s.failed ? 'warning' : 'check_circle' }}</mat-icon>
+            <span>
+              Produced: <strong>{{ s.produced }}</strong>,
+              Skipped: <strong>{{ s.skipped }}</strong>,
+              Failed: <strong>{{ s.failed }}</strong>
+              → <strong>{{ s.targetTopic }}</strong>
+            </span>
           </div>
-        </div>
+          @if (s.errors.length) {
+            <ul class="redrive-errors">
+              @for (e of s.errors; track $index) {
+                <li><code>{{ e.topic }}:{{ e.partition }}:{{ e.offset }}</code> — {{ e.reason }}</li>
+              }
+            </ul>
+          }
+        }
 
-        <div *ngIf="redriveSummary" class="redrive-result success-result">
-          <mat-icon>check_circle</mat-icon>
-          <span>
-            Produced: <strong>{{ redriveSummary.produced }}</strong>,
-            Skipped: <strong>{{ redriveSummary.skipped }}</strong>,
-            Failed: <strong>{{ redriveSummary.failed }}</strong>
-            → <strong>{{ redriveSummary.targetTopic }}</strong>
-          </span>
-        </div>
-
-        <ul *ngIf="redriveSummary?.errors?.length" class="redrive-errors">
-          <li *ngFor="let e of redriveSummary!.errors">
-            <code>{{ e.topic }}:{{ e.partition }}:{{ e.offset }}</code> — {{ e.reason }}
-          </li>
-        </ul>
-
-        <div *ngIf="redriveError" class="redrive-result error-result">
-          <mat-icon>error</mat-icon>
-          <span>{{ redriveError }}</span>
-        </div>
+        @if (redriveError()) {
+          <div class="redrive-result error-result" role="alert">
+            <mat-icon>error</mat-icon>
+            <span>{{ redriveError() }}</span>
+          </div>
+        }
       </div>
     </mat-card-content>
   </mat-card>

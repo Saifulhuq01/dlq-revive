@@ -1,0 +1,192 @@
+<div class="page-container">
+  <mat-card class="jobs-card">
+    <mat-card-header>
+      <mat-icon mat-card-avatar>playlist_play</mat-icon>
+      <mat-card-title>New redrive job</mat-card-title>
+      <mat-card-subtitle>
+        Redrive a whole DLQ, some partitions or an offset range on <strong>{{ cluster() }}</strong>, in the background
+      </mat-card-subtitle>
+    </mat-card-header>
+
+    <mat-card-content>
+      @if (!auth.canRedrive()) {
+        <p class="hint">You are signed in as a viewer: you can watch jobs but not start them.</p>
+      }
+      <form class="job-form" (ngSubmit)="submit()">
+        <div class="row">
+          <mat-form-field appearance="outline" class="grow">
+            <mat-label>Source (DLQ) topic</mat-label>
+            <input matInput name="source" [ngModel]="sourceTopic()" (ngModelChange)="sourceTopic.set($event)" required>
+          </mat-form-field>
+          <mat-form-field appearance="outline" class="grow">
+            <mat-label>Target topic</mat-label>
+            <input matInput name="target" [ngModel]="targetTopic()" (ngModelChange)="targetTopic.set($event)"
+                   placeholder="e.g. payments.retry" required>
+          </mat-form-field>
+        </div>
+
+        <div class="row">
+          <mat-form-field appearance="outline">
+            <mat-label>Partitions</mat-label>
+            <input matInput name="partitions" [ngModel]="partitions()" (ngModelChange)="partitions.set($event)"
+                   placeholder="all">
+            @if (partitionList() === undefined) {
+              <mat-hint class="invalid">Comma-separated numbers, e.g. 0, 2</mat-hint>
+            } @else {
+              <mat-hint>Empty = all partitions</mat-hint>
+            }
+          </mat-form-field>
+          <mat-form-field appearance="outline">
+            <mat-label>From offset</mat-label>
+            <input matInput type="number" min="0" name="from" [ngModel]="fromOffset()"
+                   (ngModelChange)="fromOffset.set($event === '' ? null : $event)" placeholder="earliest">
+          </mat-form-field>
+          <mat-form-field appearance="outline">
+            <mat-label>To offset (inclusive)</mat-label>
+            <input matInput type="number" min="0" name="to" [ngModel]="toOffset()"
+                   (ngModelChange)="toOffset.set($event === '' ? null : $event)" placeholder="latest">
+          </mat-form-field>
+        </div>
+
+        <mat-form-field appearance="outline" class="full">
+          <mat-label>Filter (JSONata, optional)</mat-label>
+          <input matInput name="filter" [ngModel]="filter()" (ngModelChange)="filter.set($event)"
+                 placeholder="e.g. status = 'FAILED' and amount > 100">
+          <mat-hint>Only messages for which this is true are redriven. Non-JSON messages never match.</mat-hint>
+        </mat-form-field>
+
+        <div class="row">
+          <mat-form-field appearance="outline" class="grow">
+            <mat-label>Transform (JSONata, optional)</mat-label>
+            <input matInput name="expression" [ngModel]="expression()" (ngModelChange)="expression.set($event)"
+                   placeholder="empty = send unchanged">
+          </mat-form-field>
+          @if (templates().length) {
+            <mat-form-field appearance="outline">
+              <mat-label>Use template</mat-label>
+              <mat-select (selectionChange)="useTemplate($event.value)">
+                @for (t of templates(); track t.id) {
+                  <mat-option [value]="t.id">{{ t.name }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+          }
+        </div>
+
+        <div class="submit-row">
+          <mat-slide-toggle name="dryRun" [checked]="dryRun()" (change)="dryRun.set($event.checked)">
+            Dry run — count matches and show samples, produce nothing
+          </mat-slide-toggle>
+          <button mat-flat-button [color]="dryRun() ? 'primary' : 'warn'" type="submit" [disabled]="!canSubmit()">
+            @if (submitting()) { <mat-spinner diameter="20" /> } @else { <mat-icon>{{ dryRun() ? 'science' : 'replay' }}</mat-icon> }
+            {{ dryRun() ? 'Start dry run' : 'Start redrive' }}
+          </button>
+        </div>
+
+        @if (formError()) {
+          <div class="error-banner" role="alert"><mat-icon>error</mat-icon><span>{{ formError() }}</span></div>
+        }
+      </form>
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card class="jobs-card">
+    <mat-card-header>
+      <mat-icon mat-card-avatar>history</mat-icon>
+      <mat-card-title>Recent jobs</mat-card-title>
+      <mat-card-subtitle>
+        Retrying a job skips messages that were already redriven to the same target.
+      </mat-card-subtitle>
+    </mat-card-header>
+    <mat-card-content>
+      @if (loading()) {
+        <div class="center"><mat-spinner diameter="32" /></div>
+      } @else if (listError()) {
+        <div class="error-banner" role="alert"><mat-icon>error</mat-icon><span>{{ listError() }}</span></div>
+      } @else {
+        @for (job of jobs(); track job.id) {
+          <div class="job" [class.expanded]="expandedId() === job.id">
+            <div class="job-summary" (click)="toggle(job)" (keydown.enter)="toggle(job)" tabindex="0" role="button"
+                 [attr.aria-expanded]="expandedId() === job.id">
+              <span class="status status-{{ job.status.toLowerCase() }}">{{ job.dryRun ? 'DRY RUN · ' : '' }}{{ job.status }}</span>
+              <span class="route">
+                <code>{{ job.sourceTopic }}</code>
+                @if (job.partitions?.length) { <span class="muted">p{{ job.partitions!.join(',') }}</span> }
+                <mat-icon class="arrow">arrow_forward</mat-icon>
+                <code>{{ job.targetTopic }}</code>
+              </span>
+              <span class="counts">
+                <span title="produced">{{ job.dryRun ? 'would produce' : 'produced' }} <strong>{{ job.produced | number }}</strong></span>
+                <span title="skipped">skipped <strong>{{ job.skipped | number }}</strong></span>
+                <span title="failed" [class.bad]="job.failed > 0">failed <strong>{{ job.failed | number }}</strong></span>
+                @if (job.filter) { <span title="filtered out">filtered <strong>{{ job.filtered | number }}</strong></span> }
+              </span>
+              <span class="meta muted">{{ job.createdBy }} · {{ job.createdAt | date:'short' }}</span>
+            </div>
+            @if (isActive(job) || job.total) {
+              <mat-progress-bar [mode]="job.status === 'QUEUED' ? 'query' : 'determinate'" [value]="percent(job)" />
+            }
+
+            @if (expandedId() === job.id) {
+              <div class="job-detail">
+                <div class="muted">
+                  {{ job.scanned | number }} of {{ job.total | number }} messages scanned
+                  @if (job.fromOffset !== null || job.toOffset !== null) {
+                    · offsets {{ job.fromOffset ?? 'earliest' }}–{{ job.toOffset ?? 'latest' }}
+                  }
+                  · job {{ job.id }}
+                </div>
+                @if (job.filter) { <div>Filter: <code>{{ job.filter }}</code></div> }
+                @if (job.expression) { <div>Transform: <code>{{ job.expression }}</code></div> }
+                @if (job.error) {
+                  <div class="error-banner" role="alert"><mat-icon>error</mat-icon><span>{{ job.error }}</span></div>
+                }
+                @if (job.errors.length) {
+                  <h4>First failures</h4>
+                  <ul class="errors">
+                    @for (e of job.errors; track $index) {
+                      <li><code>{{ e.partition }}:{{ e.offset }}</code> — {{ e.reason }}</li>
+                    }
+                  </ul>
+                }
+                @if (job.samples.length) {
+                  <h4>Samples (before → after)</h4>
+                  @for (s of job.samples; track $index) {
+                    <div class="sample">
+                      <div class="muted">partition {{ s.partition }}, offset {{ s.offset }}</div>
+                      <div class="sample-panels">
+                        <pre>{{ s.before }}</pre>
+                        <pre>{{ s.after }}</pre>
+                      </div>
+                    </div>
+                  }
+                }
+                <div class="job-actions">
+                  @if (isActive(job)) {
+                    <button mat-stroked-button color="warn" (click)="cancel(job)" [disabled]="!auth.canRedrive()">
+                      <mat-icon>stop</mat-icon> Cancel
+                    </button>
+                  } @else {
+                    @if (job.dryRun && job.status === 'COMPLETED') {
+                      <button mat-flat-button color="warn" (click)="runForReal(job)" [disabled]="!auth.canRedrive()">
+                        <mat-icon>replay</mat-icon> Run for real
+                      </button>
+                    }
+                    <button mat-stroked-button (click)="retry(job)" [disabled]="!auth.canRedrive()">
+                      <mat-icon>refresh</mat-icon> {{ job.dryRun ? 'Dry run again' : 'Retry' }}
+                    </button>
+                    <button mat-button (click)="edit(job)">
+                      <mat-icon>edit</mat-icon> Edit as new
+                    </button>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        } @empty {
+          <div class="empty muted">No jobs yet.</div>
+        }
+      }
+    </mat-card-content>
+  </mat-card>
+</div>

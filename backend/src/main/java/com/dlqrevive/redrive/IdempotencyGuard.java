@@ -86,6 +86,13 @@ public class IdempotencyGuard {
                 : ClaimResult.IN_PROGRESS;
     }
 
+    /** Read-only: has this message already been redriven to this target? Used by dry runs. */
+    public boolean isDone(RedriveKey key) {
+        return !jdbcTemplate.queryForList(
+                "SELECT 1 FROM redrive_log WHERE " + KEY_WHERE + " AND status = 'DONE'", Integer.class,
+                key.topic(), key.topicId(), key.partition(), key.offset(), key.targetTopic()).isEmpty();
+    }
+
     /** Call only after Kafka acknowledged the produce. */
     public void markDone(RedriveKey key) {
         jdbcTemplate.update(

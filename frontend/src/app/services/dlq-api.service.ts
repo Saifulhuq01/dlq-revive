@@ -111,6 +111,30 @@ export class DlqApiService {
     return this.http.post<TransformTemplate>(`${this.baseUrl}/templates`, payload);
   }
 
+  deleteTemplate(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.baseUrl}/templates/${encodeURIComponent(id)}`);
+  }
+
+  createJob(request: RedriveJobRequest): Observable<RedriveJob> {
+    return this.http.post<RedriveJob>(`${this.baseUrl}/jobs`, request);
+  }
+
+  getJobs(): Observable<RedriveJob[]> {
+    return this.http.get<RedriveJob[]>(`${this.baseUrl}/jobs`);
+  }
+
+  getJob(id: string): Observable<RedriveJob> {
+    return this.http.get<RedriveJob>(`${this.baseUrl}/jobs/${encodeURIComponent(id)}`);
+  }
+
+  cancelJob(id: string): Observable<RedriveJob> {
+    return this.http.post<RedriveJob>(`${this.baseUrl}/jobs/${encodeURIComponent(id)}/cancel`, {});
+  }
+
+  retryJob(id: string): Observable<RedriveJob> {
+    return this.http.post<RedriveJob>(`${this.baseUrl}/jobs/${encodeURIComponent(id)}/retry`, {});
+  }
+
   getAuditTrail(filter: AuditFilter = {}): Observable<AuditEntry[]> {
     let params = new HttpParams();
     if (filter.topic) params = params.set('topic', filter.topic);
@@ -248,4 +272,51 @@ export interface RedriveSummary {
   sessionId: string;
   /** The first few failures with their reasons. */
   errors: RedriveError[];
+}
+
+export interface RedriveJobRequest {
+  cluster: string;
+  sourceTopic: string;
+  /** Empty or null: all partitions. */
+  partitions: number[] | null;
+  /** Inclusive; null = earliest available. */
+  fromOffset: number | null;
+  /** Inclusive; null = the end of the partition when the job starts. */
+  toOffset: number | null;
+  targetTopic: string;
+  expression: string | null;
+  /** JSONata predicate; only messages for which it is true are redriven. */
+  filter: string | null;
+  dryRun: boolean;
+}
+
+export type JobStatus = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'INTERRUPTED';
+
+export interface JobSample {
+  partition: number;
+  offset: number;
+  before: string | null;
+  after: string | null;
+}
+
+export interface RedriveJob extends RedriveJobRequest {
+  id: string;
+  status: JobStatus;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  total: number;
+  scanned: number;
+  produced: number;
+  skipped: number;
+  failed: number;
+  filtered: number;
+  error: string | null;
+  errors: RedriveError[];
+  samples: JobSample[];
+}
+
+export function isJobActive(job: { status: JobStatus }): boolean {
+  return job.status === 'QUEUED' || job.status === 'RUNNING';
 }
