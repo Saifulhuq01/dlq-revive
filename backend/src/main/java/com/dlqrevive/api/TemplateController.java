@@ -10,7 +10,6 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/dlq/templates")
-@CrossOrigin(origins = "http://localhost:4200")
 public class TemplateController {
 
     private final JdbcTemplate jdbcTemplate;

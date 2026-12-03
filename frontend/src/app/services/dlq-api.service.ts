@@ -11,6 +11,10 @@ export interface DlqMessage {
   timestamp: number;
   headers: Record<string, string | null>;
 }
+export interface ClusterInfo {
+  name: string;
+  bootstrapServers: string;
+}
 export interface PartitionSummary {
   partition: number;
   beginningOffset: number;
@@ -57,22 +61,32 @@ export function apiErrorMessage(err: { status?: number; error?: any; message?: s
 export class DlqApiService {
   private http = inject(HttpClient);
   private zone = inject(NgZone);
-  private baseUrl = 'http://localhost:8080/dlq';
+  /** Same origin: nginx (Docker) or the ng serve proxy forwards /dlq to the backend. */
+  private baseUrl = '/dlq';
 
-  getPartitions(bootstrapServers: string, topic: string): Observable<PartitionSummary[]> {
-    const params = new HttpParams().set('bootstrapServers', bootstrapServers);
+  getClusters(): Observable<ClusterInfo[]> {
+    return this.http.get<ClusterInfo[]>(`${this.baseUrl}/clusters`);
+  }
+
+  /** Topic names on a cluster. Also the "test connection" call. */
+  getTopics(cluster: string): Observable<string[]> {
+    return this.http.get<string[]>(`${this.baseUrl}/clusters/${encodeURIComponent(cluster)}/topics`);
+  }
+
+  getPartitions(cluster: string, topic: string): Observable<PartitionSummary[]> {
+    const params = new HttpParams().set('cluster', cluster);
     return this.http.get<PartitionSummary[]>(`${this.baseUrl}/${encodeURIComponent(topic)}/partitions`, { params });
   }
 
   getMessages(
-    bootstrapServers: string,
+    cluster: string,
     topic: string,
     partition: number = 0,
     fromOffset: number = 0,
     limit: number = 50
   ): Observable<MessagePage> {
     const params = new HttpParams()
-      .set('bootstrapServers', bootstrapServers)
+      .set('cluster', cluster)
       .set('partition', partition.toString())
       .set('fromOffset', fromOffset.toString())
       .set('limit', limit.toString());
@@ -199,7 +213,8 @@ export interface RedriveError {
 }
 
 export interface RedriveRequest {
-  bootstrapServers: string;
+  /** Name of a configured cluster; source and target topics are on it. */
+  cluster: string;
   targetTopic: string;
   expression: string | null;
   messages: RedriveMessage[];

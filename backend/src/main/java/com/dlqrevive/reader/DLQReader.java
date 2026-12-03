@@ -1,7 +1,10 @@
 package com.dlqrevive.reader;
 
+import com.dlqrevive.cluster.KafkaCluster;
 import com.dlqrevive.connector.KafkaConnector;
 import com.dlqrevive.connector.KafkaErrors;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.ListTopicsOptions;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -19,6 +22,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 /**
  * DLQReader — Paginated, memory-safe DLQ message reader.
@@ -45,10 +50,30 @@ public class DLQReader {
     }
 
     /**
+     * Names of all non-internal topics, sorted. Also serves as the "test connection" call.
+     */
+    public List<String> listTopics(KafkaCluster cluster) {
+        try (Admin admin = kafkaConnector.createAdmin(cluster)) {
+            return admin.listTopics(new ListTopicsOptions().listInternal(false)).names()
+                    .get(METADATA_TIMEOUT.toSeconds(), TimeUnit.SECONDS).stream().sorted().toList();
+        } catch (ExecutionException e) {
+            throw KafkaErrors.translate(e.getCause() instanceof RuntimeException re ? re
+                    : new KafkaException(e.getCause()), cluster);
+        } catch (java.util.concurrent.TimeoutException e) {
+            throw KafkaErrors.translate(new org.apache.kafka.common.errors.TimeoutException(e), cluster);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Interrupted", e);
+        } catch (KafkaException e) {
+            throw KafkaErrors.translate(e, cluster);
+        }
+    }
+
+    /**
      * Lists the partitions of a topic with their current beginning and end offsets.
      */
-    public List<PartitionSummary> listPartitions(String bootstrapServers, String topic) {
-        KafkaConsumer<String, String> consumer = openConsumer(bootstrapServers, topic + "-partitions");
+    public List<PartitionSummary> listPartitions(KafkaCluster cluster, String topic) {
+        KafkaConsumer<String, String> consumer = openConsumer(cluster, topic + "-partitions");
         try {
             List<TopicPartition> partitions = requireTopic(consumer, topic).stream()
                     .map(info -> new TopicPartition(topic, info.partition()))
@@ -62,7 +87,7 @@ public class DLQReader {
                             end.get(tp) - begin.get(tp)))
                     .toList();
         } catch (KafkaException e) {
-            throw KafkaErrors.translate(e, bootstrapServers);
+            throw KafkaErrors.translate(e, cluster);
         } finally {
             consumer.close();
         }
@@ -77,12 +102,12 @@ public class DLQReader {
      *
      * @param limit messages per page, capped at {@value #MAX_PAGE_SIZE}
      */
-    public MessagePage readMessages(String bootstrapServers, String topic,
+    public MessagePage readMessages(KafkaCluster cluster, String topic,
                                     int partition, long fromOffset, int limit) {
         // Hard cap at MAX_PAGE_SIZE — NEVER allow unlimited reads
         int effectiveLimit = Math.max(1, Math.min(limit, MAX_PAGE_SIZE));
 
-        KafkaConsumer<String, String> consumer = openConsumer(bootstrapServers, topic + "-" + partition);
+        KafkaConsumer<String, String> consumer = openConsumer(cluster, topic + "-" + partition);
         try {
             List<PartitionInfo> infos = requireTopic(consumer, topic);
             if (infos.stream().noneMatch(info -> info.partition() == partition)) {
@@ -126,18 +151,18 @@ public class DLQReader {
             return new MessagePage(topic, partition, start, next, beginning, end, next < end, messages);
 
         } catch (KafkaException e) {
-            throw KafkaErrors.translate(e, bootstrapServers);
+            throw KafkaErrors.translate(e, cluster);
         } finally {
             // ALWAYS close the consumer — no resource leaks
             consumer.close();
         }
     }
 
-    private KafkaConsumer<String, String> openConsumer(String bootstrapServers, String clientId) {
+    private KafkaConsumer<String, String> openConsumer(KafkaCluster cluster, String clientId) {
         try {
-            return kafkaConnector.createReadOnlyConsumer(bootstrapServers, clientId);
+            return kafkaConnector.createReadOnlyConsumer(cluster, clientId);
         } catch (KafkaException e) {
-            throw KafkaErrors.translate(e, bootstrapServers);
+            throw KafkaErrors.translate(e, cluster);
         }
     }
 

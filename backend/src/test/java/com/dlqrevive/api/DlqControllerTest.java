@@ -1,6 +1,8 @@
 package com.dlqrevive.api;
 
 import com.dlqrevive.audit.AuditLogger;
+import com.dlqrevive.cluster.ClusterRegistry;
+import com.dlqrevive.cluster.KafkaCluster;
 import com.dlqrevive.reader.DLQMessage;
 import com.dlqrevive.reader.DLQReader;
 import com.dlqrevive.reader.MessagePage;
@@ -11,6 +13,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import com.dlqrevive.transform.JsonataEngine;
@@ -38,6 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * - Audit logging called on every request (compliance requirement)
  */
 @WebMvcTest(DlqController.class)
+@Import(DlqControllerTest.Clusters.class) // explicit: @Nested classes don't discover it on their own
 class DlqControllerTest {
 
     @Autowired
@@ -54,6 +60,23 @@ class DlqControllerTest {
 
     @MockBean
     private com.dlqrevive.redrive.RedriveEngine redriveEngine;
+
+    private static final KafkaCluster LOCAL = new KafkaCluster("local", "localhost:9092", null);
+
+    /** @MockBean's automatic reset does not reach @Nested tests once a config is @Import-ed. */
+    @org.junit.jupiter.api.AfterEach
+    void resetMocks() {
+        org.mockito.Mockito.reset(dlqReader, auditLogger, jsonataEngine, redriveEngine);
+    }
+
+    @TestConfiguration
+    static class Clusters {
+        @Bean
+        ClusterRegistry clusterRegistry() {
+            return ClusterRegistry.of(LOCAL, new KafkaCluster("prod", "broker:9093",
+                    Map.of("sasl.jaas.config", "secret-password")));
+        }
+    }
 
     private static MessagePage page(List<DLQMessage> messages) {
         return new MessagePage("payments.dlq", 0, 0, messages.size(), 0, messages.size(), false, messages);
@@ -79,12 +102,12 @@ class DlqControllerTest {
                     .headers(Map.of("error-reason", "Schema mismatch"))
                     .build();
 
-            when(dlqReader.readMessages(eq("localhost:9092"), eq("payments.dlq"), eq(0), eq(0L), eq(10)))
+            when(dlqReader.readMessages(eq(LOCAL), eq("payments.dlq"), eq(0), eq(0L), eq(10)))
                     .thenReturn(page(List.of(msg)));
 
             // Act + Assert
             mockMvc.perform(get("/dlq/payments.dlq/messages")
-                            .param("bootstrapServers", "localhost:9092")
+                            .param("cluster", "local")
                             .param("partition", "0")
                             .param("fromOffset", "0")
                             .param("limit", "10"))
@@ -99,12 +122,12 @@ class DlqControllerTest {
         @Test
         @DisplayName("GET /dlq/{topic}/messages uses defaults for optional params")
         void getMessages_optionalParamsDefault_usesDefaults() throws Exception {
-            // Only bootstrapServers is required — partition, fromOffset, limit have defaults
-            when(dlqReader.readMessages(eq("localhost:9092"), eq("payments.dlq"), eq(0), eq(0L), eq(10)))
+            // Every parameter has a default: cluster=local, partition=0, fromOffset=0, limit=10
+            when(dlqReader.readMessages(eq(LOCAL), eq("payments.dlq"), eq(0), eq(0L), eq(10)))
                     .thenReturn(page(Collections.emptyList()));
 
             mockMvc.perform(get("/dlq/payments.dlq/messages")
-                            .param("bootstrapServers", "localhost:9092"))
+                            .param("cluster", "local"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.messages").isArray())
                     .andExpect(jsonPath("$.messages").isEmpty());
@@ -113,11 +136,11 @@ class DlqControllerTest {
         @Test
         @DisplayName("Empty topic returns empty array, not null or error")
         void getMessages_emptyTopic_returnsEmptyArray() throws Exception {
-            when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
+            when(dlqReader.readMessages(any(), anyString(), anyInt(), anyLong(), anyInt()))
                     .thenReturn(page(Collections.emptyList()));
 
             mockMvc.perform(get("/dlq/empty.dlq/messages")
-                            .param("bootstrapServers", "localhost:9092"))
+                            .param("cluster", "local"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.messages").isEmpty())
                     .andExpect(jsonPath("$.hasMore").value(false));
@@ -126,10 +149,10 @@ class DlqControllerTest {
         @Test
         @DisplayName("GET /dlq/{topic}/partitions lists partitions with offsets")
         void getPartitions_returnsSummaries() throws Exception {
-            when(dlqReader.listPartitions("localhost:9092", "payments.dlq")).thenReturn(List.of(
+            when(dlqReader.listPartitions(LOCAL, "payments.dlq")).thenReturn(List.of(
                     new PartitionSummary(0, 0, 3, 3), new PartitionSummary(1, 2, 10, 8)));
 
-            mockMvc.perform(get("/dlq/payments.dlq/partitions").param("bootstrapServers", "localhost:9092"))
+            mockMvc.perform(get("/dlq/payments.dlq/partitions").param("cluster", "local"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$[1].partition").value(1))
                     .andExpect(jsonPath("$[1].beginningOffset").value(2))
@@ -157,26 +180,47 @@ class DlqControllerTest {
     class InputValidation {
 
         @Test
-        @DisplayName("Missing bootstrapServers param returns 400 Bad Request")
-        void getMessages_missingBootstrapServers_returns400() throws Exception {
-            // bootstrapServers is @RequestParam without defaultValue — it's required.
-            // If the frontend is misconfigured and doesn't send it, we need 400 not 500.
-            mockMvc.perform(get("/dlq/payments.dlq/messages"))
-                    .andExpect(status().isBadRequest());
+        @DisplayName("an unknown cluster returns 404 listing the configured clusters, and never reaches Kafka")
+        void getMessages_unknownCluster_returns404() throws Exception {
+            mockMvc.perform(get("/dlq/payments.dlq/messages").param("cluster", "staging"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.detail").value("Unknown cluster 'staging'. Configured clusters: local, prod"));
+            verifyNoInteractions(dlqReader);
+        }
+
+        @Test
+        @DisplayName("a client can no longer send an arbitrary broker address (SSRF)")
+        void bootstrapServersParam_isIgnored() throws Exception {
+            when(dlqReader.readMessages(any(), anyString(), anyInt(), anyLong(), anyInt())).thenReturn(page(List.of()));
+
+            mockMvc.perform(get("/dlq/payments.dlq/messages").param("bootstrapServers", "169.254.169.254:80"))
+                    .andExpect(status().isOk());
+            verify(dlqReader).readMessages(eq(LOCAL), eq("payments.dlq"), eq(0), eq(0L), eq(10));
+        }
+
+        @Test
+        @DisplayName("GET /dlq/clusters lists names and addresses but never client properties (secrets)")
+        void listClusters_hidesProperties() throws Exception {
+            mockMvc.perform(get("/dlq/clusters"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].name").value("local"))
+                    .andExpect(jsonPath("$[1].bootstrapServers").value("broker:9093"))
+                    .andExpect(content().string(org.hamcrest.Matchers.not(
+                            org.hamcrest.Matchers.containsString("secret-password"))));
         }
 
         @Test
         @DisplayName("limit=0, negative partition or negative offset return 400 and never reach Kafka")
         void getMessages_invalidPaging_returns400() throws Exception {
             mockMvc.perform(get("/dlq/payments.dlq/messages")
-                            .param("bootstrapServers", "localhost:9092").param("limit", "0"))
+                            .param("cluster", "local").param("limit", "0"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.startsWith("limit: ")));
             mockMvc.perform(get("/dlq/payments.dlq/messages")
-                            .param("bootstrapServers", "localhost:9092").param("partition", "-1"))
+                            .param("cluster", "local").param("partition", "-1"))
                     .andExpect(status().isBadRequest());
             mockMvc.perform(get("/dlq/payments.dlq/messages")
-                            .param("bootstrapServers", "localhost:9092").param("fromOffset", "-5"))
+                            .param("cluster", "local").param("fromOffset", "-5"))
                     .andExpect(status().isBadRequest());
 
             verifyNoInteractions(dlqReader);
@@ -185,11 +229,11 @@ class DlqControllerTest {
         @Test
         @DisplayName("errors are RFC 7807 problem+json with the reason in 'detail'")
         void errors_areProblemDetails() throws Exception {
-            when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
+            when(dlqReader.readMessages(any(), anyString(), anyInt(), anyLong(), anyInt()))
                     .thenThrow(new org.springframework.web.server.ResponseStatusException(
                             org.springframework.http.HttpStatus.NOT_FOUND, "Topic 'ghost' does not exist"));
 
-            mockMvc.perform(get("/dlq/ghost/messages").param("bootstrapServers", "localhost:9092"))
+            mockMvc.perform(get("/dlq/ghost/messages").param("cluster", "local"))
                     .andExpect(status().isNotFound())
                     .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                     .andExpect(jsonPath("$.status").value(404))
@@ -201,7 +245,7 @@ class DlqControllerTest {
         void redrive_emptyMessages_returns400WithField() throws Exception {
             mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/dlq/redrive")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"bootstrapServers\":\"localhost:9092\",\"targetTopic\":\"t\",\"messages\":[]}"))
+                            .content("{\"cluster\":\"local\",\"targetTopic\":\"t\",\"messages\":[]}"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("messages: ")));
         }
@@ -209,10 +253,10 @@ class DlqControllerTest {
         @Test
         @DisplayName("unexpected exceptions become a generic 500 problem without internals")
         void unexpectedError_isGeneric500() throws Exception {
-            when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
+            when(dlqReader.readMessages(any(), anyString(), anyInt(), anyLong(), anyInt()))
                     .thenThrow(new IllegalStateException("secret internal detail"));
 
-            mockMvc.perform(get("/dlq/payments.dlq/messages").param("bootstrapServers", "localhost:9092"))
+            mockMvc.perform(get("/dlq/payments.dlq/messages").param("cluster", "local"))
                     .andExpect(status().isInternalServerError())
                     .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                     .andExpect(jsonPath("$.detail").value(
@@ -232,11 +276,11 @@ class DlqControllerTest {
             // From Blueprint v2: "Every action logged to PostgreSQL with full traceability"
             // AuditLogger.logBrowse() MUST be called on every request.
             // If this test fails, the audit trail has gaps → compliance violation in fintech.
-            when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
+            when(dlqReader.readMessages(any(), anyString(), anyInt(), anyLong(), anyInt()))
                     .thenReturn(page(Collections.emptyList()));
 
             mockMvc.perform(get("/dlq/payments.dlq/messages")
-                            .param("bootstrapServers", "localhost:9092")
+                            .param("cluster", "local")
                             .param("partition", "2")
                             .param("fromOffset", "100"));
 
@@ -270,11 +314,11 @@ class DlqControllerTest {
                     .headers(Map.of())
                     .build();
 
-            when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
+            when(dlqReader.readMessages(any(), anyString(), anyInt(), anyLong(), anyInt()))
                     .thenReturn(page(List.of(msg)));
 
             mockMvc.perform(get("/dlq/payments.dlq/messages")
-                            .param("bootstrapServers", "localhost:9092"))
+                            .param("cluster", "local"))
                     .andExpect(jsonPath("$.messages[0].topic").exists())
                     .andExpect(jsonPath("$.messages[0].partition").exists())
                     .andExpect(jsonPath("$.messages[0].offset").exists())
@@ -306,7 +350,7 @@ class DlqControllerTest {
 
             String body = """
                 {
-                    "bootstrapServers": "localhost:9092",
+                    "cluster": "local",
                     "targetTopic": "payments.retry",
                     "expression": null,
                     "user": "api-user",

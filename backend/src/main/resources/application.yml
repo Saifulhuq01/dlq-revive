@@ -18,8 +18,14 @@ spring:
     # version 0 so V1 (idempotent) still runs and upgrades them.
     baseline-on-migrate: true
     baseline-version: 0
-  kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+# Kafka clusters the UI/API may use. Clients pick one by name and can never send a broker
+# address. Add more clusters (with SASL/SSL properties) in a mounted config file — see
+# docs/configuration.md.
+dlq-revive:
+  clusters:
+    local:
+      bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
 logging:
   level:

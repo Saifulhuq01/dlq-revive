@@ -170,7 +170,7 @@ export class TransformComponent implements OnInit {
 
     const connection = this.connectionService.getConnection();
     const request: RedriveRequest = {
-      bootstrapServers: connection?.bootstrapServers || 'localhost:9092',
+      cluster: connection?.cluster || 'local',
       targetTopic: this.targetTopic,
       expression: this.expression !== '$' ? this.expression : null,
       messages: [{

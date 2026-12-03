@@ -30,7 +30,7 @@ docker compose up -d kafka postgres
 
 ## What It Does
 
-* **Connect** — Point at any Kafka cluster with a bootstrap server URL.
+* **Connect** — Pick a Kafka cluster configured on the server (plaintext, SASL or SSL — MSK, Confluent Cloud, Aiven, self-hosted). See [configuration](docs/configuration.md).
 * **Browse** — View stuck DLQ messages with paginated, memory-safe browsing.
 * **Transform** — Write JSONata expressions to map old schema to new schema seamlessly.
 * **Preview** — See before/after JSON side by side before committing changes.

@@ -1,5 +1,6 @@
 package com.dlqrevive.redrive;
 
+import com.dlqrevive.cluster.KafkaCluster;
 import com.dlqrevive.connector.KafkaConnector;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
@@ -27,10 +28,12 @@ class KafkaSourceReaderTest {
 
     private KafkaSourceReader reader;
     private String brokers;
+    private KafkaCluster cluster;
 
     @BeforeEach
     void setUp(EmbeddedKafkaBroker embeddedKafka) {
         brokers = embeddedKafka.getBrokersAsString();
+        cluster = new KafkaCluster("test", brokers, null);
         reader = new KafkaSourceReader(new KafkaConnector());
     }
 
@@ -69,7 +72,7 @@ class KafkaSourceReaderTest {
         publish(topic, 0, 10);
         List<RedriveMessage> wanted = List.of(at(topic, 0, 7), at(topic, 0, 2), at(topic, 0, 3));
 
-        Map<RedriveMessage, SourceRecord> found = reader.fetch(brokers, wanted);
+        Map<RedriveMessage, SourceRecord> found = reader.fetch(cluster, wanted);
 
         assertThat(found).hasSize(3);
         SourceRecord r = found.get(at(topic, 0, 7));
@@ -94,7 +97,7 @@ class KafkaSourceReaderTest {
                 at(topic, 9, 0),            // no such partition
                 at("no-such-topic-" + UUID.randomUUID(), 0, 0));
 
-        Map<RedriveMessage, SourceRecord> found = reader.fetch(brokers, wanted);
+        Map<RedriveMessage, SourceRecord> found = reader.fetch(cluster, wanted);
 
         assertThat(found.keySet()).containsExactly(at(topic, 1, 1));
     }
@@ -106,10 +109,10 @@ class KafkaSourceReaderTest {
         String b = newTopic(1);
         String missing = "no-such-topic-" + UUID.randomUUID();
 
-        Map<String, String> ids = reader.topicIds(brokers, Set.of(a, b, missing));
+        Map<String, String> ids = reader.topicIds(cluster, Set.of(a, b, missing));
 
         assertThat(ids).containsOnlyKeys(a, b);
         assertThat(ids.get(a)).isNotBlank().isNotEqualTo(ids.get(b));
-        assertThat(reader.topicIds(brokers, Set.of(a))).containsEntry(a, ids.get(a));
+        assertThat(reader.topicIds(cluster, Set.of(a))).containsEntry(a, ids.get(a));
     }
 }

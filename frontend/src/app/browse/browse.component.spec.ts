@@ -45,7 +45,7 @@ describe('BrowseComponent', () => {
       ],
     });
     connection = TestBed.inject(ConnectionService);
-    connection.connect({ bootstrapServers: 'kafka:29092', topicName: 'payments.dlq' });
+    connection.connect({ cluster: 'local', topicName: 'payments.dlq' });
   });
 
   it('starts on the first partition that has messages, at its beginning offset', () => {
@@ -55,7 +55,7 @@ describe('BrowseComponent', () => {
     const c = create();
 
     expect(c.selectedPartition()).toBe(1);
-    expect(api.getMessages).toHaveBeenCalledWith('kafka:29092', 'payments.dlq', 1, 10, 50);
+    expect(api.getMessages).toHaveBeenCalledWith('local', 'payments.dlq', 1, 10, 50);
     expect(c.messages().map(m => m.offset)).toEqual([10, 11]);
     expect(c.hasMore()).toBe(true);
   });
@@ -69,7 +69,7 @@ describe('BrowseComponent', () => {
     const c = create();
     c.loadMore();
 
-    expect(api.getMessages).toHaveBeenLastCalledWith('kafka:29092', 'payments.dlq', 1, 12, 50);
+    expect(api.getMessages).toHaveBeenLastCalledWith('local', 'payments.dlq', 1, 12, 50);
     expect(c.messages().map(m => m.offset)).toEqual([10, 11, 12]);
     expect(c.hasMore()).toBe(false);
 
@@ -86,7 +86,7 @@ describe('BrowseComponent', () => {
     const c = create();
     c.selectPartition(2);
 
-    expect(api.getMessages).toHaveBeenLastCalledWith('kafka:29092', 'payments.dlq', 2, 0, 50);
+    expect(api.getMessages).toHaveBeenLastCalledWith('local', 'payments.dlq', 2, 0, 50);
     expect(c.messages().map(m => m.partition)).toEqual([2]);
   });
 
@@ -103,7 +103,7 @@ describe('BrowseComponent', () => {
   });
 
   it('redirects to Connect when no connection is configured', () => {
-    connection.connect(null as never);
+    connection.connect(null);
     create();
 
     expect(router.navigate).toHaveBeenCalledWith(['/connect']);

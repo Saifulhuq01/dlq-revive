@@ -84,7 +84,7 @@ export class BrowseComponent implements OnInit, OnDestroy {
     this.error.set(null);
 
     this.partitionsRequest = this.dlqApi
-      .getPartitions(this.config.bootstrapServers, this.config.topicName)
+      .getPartitions(this.config.cluster, this.config.topicName)
       .subscribe({
         next: parts => {
           this.partitions.set(parts);
@@ -130,7 +130,7 @@ export class BrowseComponent implements OnInit, OnDestroy {
     this.error.set(null);
 
     this.pageRequest = this.dlqApi
-      .getMessages(this.config.bootstrapServers, this.config.topicName, partition, fromOffset, this.pageSize)
+      .getMessages(this.config.cluster, this.config.topicName, partition, fromOffset, this.pageSize)
       .subscribe({
         next: page => {
           this.messages.update(existing => [...existing, ...page.messages]);
