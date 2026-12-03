@@ -1,6 +1,7 @@
 import { Injectable, inject, NgZone } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { AuthService } from '../auth/auth.service';
 
 export interface DlqMessage {
   topic: string;
@@ -41,6 +42,7 @@ export interface TransformTemplate {
   id?: string;
   name: string;
   expression: string;
+  createdBy?: string;
 }
 
 /**
@@ -61,6 +63,7 @@ export function apiErrorMessage(err: { status?: number; error?: any; message?: s
 export class DlqApiService {
   private http = inject(HttpClient);
   private zone = inject(NgZone);
+  private auth = inject(AuthService);
   /** Same origin: nginx (Docker) or the ng serve proxy forwards /dlq to the backend. */
   private baseUrl = '/dlq';
 
@@ -108,10 +111,11 @@ export class DlqApiService {
     return this.http.post<TransformTemplate>(`${this.baseUrl}/templates`, payload);
   }
 
-  getAuditTrail(topic?: string, action?: string): Observable<AuditEntry[]> {
+  getAuditTrail(filter: AuditFilter = {}): Observable<AuditEntry[]> {
     let params = new HttpParams();
-    if (topic) params = params.set('topic', topic);
-    if (action) params = params.set('action', action);
+    if (filter.topic) params = params.set('topic', filter.topic);
+    if (filter.action) params = params.set('action', filter.action);
+    if (filter.user) params = params.set('user', filter.user);
     return this.http.get<AuditEntry[]>(`${this.baseUrl}/audit`, { params });
   }
 
@@ -123,8 +127,11 @@ export class DlqApiService {
     return new Observable<any>(observer => {
       fetch(`${this.baseUrl}/redrive/stream`, {
         method: 'POST',
+        // fetch() bypasses HttpClient interceptors, so add the credentials here.
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          ...(this.auth.authorization() ? { Authorization: this.auth.authorization()! } : {}),
         },
         body: JSON.stringify(request)
       }).then(async response => {
@@ -191,11 +198,22 @@ export class DlqApiService {
 export interface AuditEntry {
   id: number;
   action: string;
-  topic: string;
-  messageCount: number;
   user: string;
+  cluster: string | null;
+  topic: string | null;
+  messageCount: number;
+  produced: number | null;
+  skipped: number | null;
+  failed: number | null;
+  detail: string | null;
   timestamp: string;
-  sessionId: string;
+  sessionId: string | null;
+}
+
+export interface AuditFilter {
+  topic?: string;
+  action?: string;
+  user?: string;
 }
 
 /** Coordinates only: the server re-reads the original record (key, value bytes, headers) from Kafka. */
@@ -218,8 +236,8 @@ export interface RedriveRequest {
   targetTopic: string;
   expression: string | null;
   messages: RedriveMessage[];
-  user: string;
-  sessionId: string;
+  /** Optional correlation ID for the audit trail. The user is always the signed-in user. */
+  sessionId?: string;
 }
 
 export interface RedriveSummary {

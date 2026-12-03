@@ -98,19 +98,23 @@ public class RedriveEngine {
      * Executes a redrive session: transforms and produces messages to the target topic.
      *
      * @param request message coordinates, target topic and optional JSONata expression
+     * @param user    the authenticated user (recorded in redrive_log and the audit trail)
      * @return summary of the redrive operation
      */
-    public RedriveSummary executeRedrive(RedriveRequest request) {
+    public RedriveSummary executeRedrive(RedriveRequest request, String user) {
         enforceFreeTier(request);
         KafkaCluster cluster = clusters.get(request.getCluster());
+        ensureSessionId(request);
         Tally tally = new Tally();
+        String error = null;
         try (Producer<byte[], byte[]> producer = producerFactory.apply(cluster)) {
-            runBatch(producer, cluster, request, request.getMessages(), tally::add, () -> true);
+            runBatch(producer, cluster, request, user, request.getMessages(), tally::add, () -> true);
         } catch (RuntimeException e) {
-            throw KafkaErrors.translate(e, cluster);
+            ResponseStatusException translated = KafkaErrors.translate(e, cluster);
+            error = translated.getReason();
+            throw translated;
         } finally {
-            auditLogger.logRedrive(request.getTargetTopic(), tally.produced, tally.skipped, tally.failed,
-                    request.getUser(), request.getSessionId());
+            audit(user, cluster, request, tally, error);
         }
 
         RedriveSummary summary = tally.summary(request);
@@ -118,9 +122,10 @@ public class RedriveEngine {
         return summary;
     }
 
-    public SseEmitter executeRedriveStream(RedriveRequest request) {
+    public SseEmitter executeRedriveStream(RedriveRequest request, String user) {
         enforceFreeTier(request);
         KafkaCluster cluster = clusters.get(request.getCluster());
+        ensureSessionId(request);
 
         SseEmitter emitter = new SseEmitter(Long.MAX_VALUE);
         AtomicBoolean isRunning = new AtomicBoolean(true);
@@ -133,7 +138,7 @@ public class RedriveEngine {
             Tally tally = new Tally();
             String fatal = null;
             try (Producer<byte[], byte[]> producer = producerFactory.apply(cluster)) {
-                runBatch(producer, cluster, request, request.getMessages(), (msg, result) -> {
+                runBatch(producer, cluster, request, user, request.getMessages(), (msg, result) -> {
                     tally.add(msg, result);
                     try {
                         emitter.send(SseEmitter.event().name("progress").data(new RedriveProgressEvent(
@@ -147,8 +152,7 @@ public class RedriveEngine {
                 fatal = KafkaErrors.translate(e, cluster).getReason();
                 log.warn("Redrive stream aborted: {}", fatal);
             } finally {
-                auditLogger.logRedrive(request.getTargetTopic(), tally.produced, tally.skipped, tally.failed,
-                        request.getUser(), request.getSessionId());
+                audit(user, cluster, request, tally, fatal);
             }
 
             try {
@@ -171,7 +175,7 @@ public class RedriveEngine {
      * {@code keepGoing} turns false. A missing target topic (404) and Kafka connectivity errors
      * propagate to the caller before anything is produced.
      */
-    void runBatch(Producer<byte[], byte[]> producer, KafkaCluster cluster, RedriveRequest request,
+    void runBatch(Producer<byte[], byte[]> producer, KafkaCluster cluster, RedriveRequest request, String user,
                   List<RedriveMessage> messages, BiConsumer<RedriveMessage, Result> onResult,
                   BooleanSupplier keepGoing) {
         Set<String> topics = messages.stream().map(RedriveMessage::getTopic).collect(Collectors.toCollection(HashSet::new));
@@ -187,7 +191,8 @@ public class RedriveEngine {
 
         for (RedriveMessage msg : messages) {
             if (!keepGoing.getAsBoolean()) break;
-            onResult.accept(msg, redriveOne(producer, request, msg, topicIds.get(msg.getTopic()), records.get(msg)));
+            onResult.accept(msg, redriveOne(producer, request, user, msg, topicIds.get(msg.getTopic()),
+                    records.get(msg)));
         }
     }
 
@@ -195,7 +200,7 @@ public class RedriveEngine {
      * Redrives a single message. Never throws: every failure becomes {@link Outcome#FAILED}
      * and, if the message was claimed, its claim is released for a later retry.
      */
-    Result redriveOne(Producer<byte[], byte[]> producer, RedriveRequest request, RedriveMessage msg,
+    Result redriveOne(Producer<byte[], byte[]> producer, RedriveRequest request, String user, RedriveMessage msg,
                       String topicId, SourceRecord source) {
         String where = msg.getTopic() + ":" + msg.getPartition() + ":" + msg.getOffset();
         if (topicId == null) {
@@ -225,7 +230,7 @@ public class RedriveEngine {
                 request.getTargetTopic());
         IdempotencyGuard.ClaimResult claim;
         try {
-            claim = idempotencyGuard.claim(key, request.getUser());
+            claim = idempotencyGuard.claim(key, user);
         } catch (Exception e) {
             log.error("Could not claim {} for redrive: {}", key, e.getMessage());
             return Result.failed("Could not record redrive state: " + e.getMessage());
@@ -283,6 +288,26 @@ public class RedriveEngine {
         } catch (Exception e) {
             log.error("Could not release claim for {} (retryable after stale window): {}", key, e.getMessage());
         }
+    }
+
+    private static void ensureSessionId(RedriveRequest request) {
+        if (request.getSessionId() == null || request.getSessionId().isBlank()) {
+            request.setSessionId("redrive-" + UUID.randomUUID());
+        }
+    }
+
+    private void audit(String user, KafkaCluster cluster, RedriveRequest request, Tally tally, String error) {
+        String sources = request.getMessages().stream().map(RedriveMessage::getTopic).distinct().sorted()
+                .collect(Collectors.joining(", "));
+        StringBuilder detail = new StringBuilder("from ").append(sources);
+        if (request.getExpression() != null && !request.getExpression().isBlank()) {
+            detail.append("; expression: ").append(request.getExpression());
+        }
+        if (error != null) {
+            detail.append("; aborted: ").append(error);
+        }
+        auditLogger.logRedrive(user, cluster.name(), request.getTargetTopic(), request.getMessages().size(),
+                tally.produced, tally.skipped, tally.failed, request.getSessionId(), detail.toString());
     }
 
     private void enforceFreeTier(RedriveRequest request) {

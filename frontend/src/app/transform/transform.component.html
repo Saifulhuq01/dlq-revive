@@ -60,6 +60,9 @@
       <!-- Redrive Section -->
       <div class="redrive-section">
         <h3>Redrive to Target Topic</h3>
+        @if (!auth.canRedrive()) {
+          <p class="role-hint">You are signed in as a viewer. Ask an admin for the OPERATOR role to redrive.</p>
+        }
         <div class="redrive-controls">
           <mat-form-field appearance="outline" class="target-topic-field">
             <mat-label>Target Topic</mat-label>
@@ -68,7 +71,8 @@
 
           <button mat-flat-button color="warn" class="redrive-btn" 
                   (click)="executeRedrive()" 
-                  [disabled]="isRedriving || !targetTopic">
+                  [disabled]="isRedriving || !targetTopic || !auth.canRedrive()"
+                  [title]="auth.canRedrive() ? '' : 'Redrive needs the OPERATOR role'">
             <mat-icon *ngIf="!isRedriving">replay</mat-icon>
             <mat-spinner *ngIf="isRedriving" diameter="20"></mat-spinner>
             Redrive

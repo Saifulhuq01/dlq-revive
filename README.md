@@ -18,7 +18,8 @@ cd dlq-revive
 # Run the full stack (backend + frontend + infrastructure)
 docker compose up -d
 
-# Dashboard opens at http://localhost:4200
+# Dashboard opens at http://localhost:4200 — sign in as admin / admin
+# (set DLQ_REVIVE_ADMIN_PASSWORD in .env before exposing it anywhere)
 ```
 
 For local development (infrastructure only):

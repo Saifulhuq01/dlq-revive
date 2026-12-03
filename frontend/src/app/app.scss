@@ -20,6 +20,13 @@
     flex: 1;
   }
 
+  .app-user {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.9rem;
+  }
+
   .app-subtitle {
     font-size: 0.85rem;
     opacity: 0.8;

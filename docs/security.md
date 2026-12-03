@@ -58,7 +58,15 @@ cannot hang a request thread or crash the backend.
 - No API keys or secrets in code — use environment variables
 - PostgreSQL credentials via `DB_USERNAME` / `DB_PASSWORD` env vars
 - No data leaves the user's infrastructure (self-hosted)
-- Audit trail logs every action with user identity and timestamp
+- Every API call is authenticated (HTTP Basic, stateless) and authorized by role:
+  `VIEWER` can browse and preview, `OPERATOR` can also redrive and manage templates
+  (see [configuration.md](configuration.md#users-and-roles))
+- The audit trail records the authenticated user — never a client-supplied name — for every
+  browse, preview, redrive (with produced / skipped / failed counts and the expression used)
+  and template change
+- Clients choose a Kafka cluster by name from a server-side list; they cannot make the backend
+  connect to arbitrary addresses
+- Docker Compose binds every port to `127.0.0.1`
 
 ## Reporting Vulnerabilities
 

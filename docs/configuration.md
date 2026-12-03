@@ -101,6 +101,42 @@ needed — DLQ Revive never joins a group or commits offsets.
 a connection, and returns a 502/504 problem with the reason if the cluster is unreachable
 or rejects the credentials.
 
+## Users and roles
+
+Every API call needs a user (HTTP Basic). There are three roles; each includes the ones below it:
+
+| Role | Can |
+|---|---|
+| `VIEWER` | list clusters and topics, browse messages, preview transforms, read templates and the audit trail |
+| `OPERATOR` | + redrive messages, save and delete templates |
+| `ADMIN` | + everything else |
+
+A built-in `admin` user (role `ADMIN`) always exists unless you define a user with that name.
+Its password is `DLQ_REVIVE_ADMIN_PASSWORD`; if that is empty, a random password is generated
+at startup and printed in the backend log. Docker Compose sets it to `admin` for local use only
+(all ports are bound to `127.0.0.1`).
+
+More users go in the same YAML file as your clusters:
+
+```yaml
+dlq-revive:
+  security:
+    users:
+      - username: alice
+        password: "{bcrypt}$2a$10$..."         # from the htpasswd command below
+        role: OPERATOR
+      - username: auditor
+        password: ${AUDITOR_PASSWORD}        # plain text is hashed with bcrypt at startup
+        role: VIEWER
+```
+
+Passwords may be plain text (hashed at startup) or pre-hashed with a `{bcrypt}` / `{argon2}` /
+`{pbkdf2}` prefix. Generate a bcrypt hash with
+`htpasswd -bnBC 10 "" 'the-password' | tr -d ':\n' | sed 's/^/{bcrypt}/'`.
+
+The audit trail and the redrive log always record the signed-in user — the API ignores any
+user name a client sends.
+
 ## Database
 
 | Variable | Default |

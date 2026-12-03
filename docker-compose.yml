@@ -80,6 +80,9 @@ services:
       DB_USERNAME: ${POSTGRES_USER:-dlqrevive}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-dlqrevive}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Sign in as "admin" with this password. "admin" is only acceptable because every port is
+      # bound to 127.0.0.1 — set DLQ_REVIVE_ADMIN_PASSWORD in .env before exposing this anywhere.
+      DLQ_REVIVE_ADMIN_PASSWORD: ${DLQ_REVIVE_ADMIN_PASSWORD:-admin}
     networks:
       - dlq-network
 

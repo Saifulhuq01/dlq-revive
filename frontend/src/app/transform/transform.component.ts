@@ -14,6 +14,7 @@ import { ChangeDetectorRef } from '@angular/core';
 
 import { DlqApiService, TransformTemplate, RedriveRequest, RedriveSummary, apiErrorMessage } from '../services/dlq-api.service';
 import { ConnectionService } from '../services/connection.service';
+import { AuthService } from '../auth/auth.service';
 
 @Component({
   selector: 'app-transform',
@@ -39,6 +40,7 @@ export class TransformComponent implements OnInit {
   private dlqApi = inject(DlqApiService);
   private snackBar = inject(MatSnackBar);
   private cdr = inject(ChangeDetectorRef);
+  readonly auth = inject(AuthService);
 
   selectedMessage: any = null;
   expression: string = '$';
@@ -178,7 +180,6 @@ export class TransformComponent implements OnInit {
         partition: this.selectedMessage.partition,
         offset: this.selectedMessage.offset
       }],
-      user: 'api-user',
       sessionId: 'session-' + Date.now()
     };
 

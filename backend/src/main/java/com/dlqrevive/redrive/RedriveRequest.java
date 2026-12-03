@@ -28,9 +28,6 @@ public class RedriveRequest {
     @Valid
     private List<RedriveMessage> messages;
 
-    @NotBlank(message = "User identifier is required")
-    private String user;
-
-    @NotBlank(message = "Session ID is required")
+    /** Optional correlation ID shown in the audit trail; generated when absent. */
     private String sessionId;
 }

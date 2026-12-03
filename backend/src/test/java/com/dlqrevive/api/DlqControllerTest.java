@@ -3,6 +3,8 @@ package com.dlqrevive.api;
 import com.dlqrevive.audit.AuditLogger;
 import com.dlqrevive.cluster.ClusterRegistry;
 import com.dlqrevive.cluster.KafkaCluster;
+import com.dlqrevive.security.SecurityConfig;
+import org.springframework.security.test.context.support.WithMockUser;
 import com.dlqrevive.reader.DLQMessage;
 import com.dlqrevive.reader.DLQReader;
 import com.dlqrevive.reader.MessagePage;
@@ -43,7 +45,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * - Audit logging called on every request (compliance requirement)
  */
 @WebMvcTest(DlqController.class)
-@Import(DlqControllerTest.Clusters.class) // explicit: @Nested classes don't discover it on their own
+@Import({DlqControllerTest.Clusters.class, SecurityConfig.class}) // explicit: @Nested classes don't discover it
+@WithMockUser(username = "alice", roles = {"VIEWER", "OPERATOR"})
 class DlqControllerTest {
 
     @Autowired
@@ -285,10 +288,11 @@ class DlqControllerTest {
                             .param("fromOffset", "100"));
 
             verify(auditLogger, times(1)).logBrowse(
+                    eq("alice"),
+                    eq("local"),
                     eq("payments.dlq"),
                     eq(2),
-                    eq(100L),
-                    eq("api-user")
+                    eq(100L)
             );
         }
     }
@@ -346,14 +350,14 @@ class DlqControllerTest {
                     .sessionId("sess-001")
                     .build();
 
-            when(redriveEngine.executeRedrive(any())).thenReturn(summary);
+            when(redriveEngine.executeRedrive(any(), eq("alice"))).thenReturn(summary);
 
             String body = """
                 {
                     "cluster": "local",
                     "targetTopic": "payments.retry",
                     "expression": null,
-                    "user": "api-user",
+                    "user": "someone-else",
                     "sessionId": "sess-001",
                     "messages": [
                         {"topic":"payments.dlq","partition":0,"offset":0},
