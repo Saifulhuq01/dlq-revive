@@ -12,7 +12,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { Router } from '@angular/router';
 import { ChangeDetectorRef } from '@angular/core';
 
-import { DlqApiService, TransformTemplate, RedriveRequest, RedriveSummary } from '../services/dlq-api.service';
+import { DlqApiService, TransformTemplate, RedriveRequest, RedriveSummary, apiErrorMessage } from '../services/dlq-api.service';
 import { ConnectionService } from '../services/connection.service';
 
 @Component({
@@ -110,11 +110,8 @@ export class TransformComponent implements OnInit {
       },
       error: (err) => {
         this.isSaving = false;
-        if (err.status === 402) {
-          this.snackBar.open(err.error?.error || 'Upgrade required to save more templates.', 'Close', { duration: 5000, panelClass: ['error-snackbar'] });
-        } else {
-          this.snackBar.open('Failed to save template.', 'Close', { duration: 3000 });
-        }
+        this.snackBar.open(apiErrorMessage(err, 'Failed to save template.'), 'Close',
+          { duration: 5000, panelClass: ['error-snackbar'] });
       }
     });
   }
@@ -145,7 +142,7 @@ export class TransformComponent implements OnInit {
       error: (err) => {
         this.isLoading = false;
         this.isValid = false;
-        this.errorMsg = 'Failed to connect to backend';
+        this.errorMsg = apiErrorMessage(err, 'Preview failed');
         this.transformedOutput = '';
         console.error(err);
         this.cdr.detectChanges();

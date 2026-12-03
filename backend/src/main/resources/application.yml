@@ -1,7 +1,8 @@
 server:
   port: 8080
   error:
-    # Our ResponseStatusException reasons ("Topic 'x' does not exist") are safe to show in the UI.
+    # API errors are RFC 7807 problem+json (see ApiExceptionHandler). This only affects the
+    # fallback /error page for requests that never reached a controller.
     include-message: always
 
 spring:
@@ -12,15 +13,11 @@ spring:
     username: ${DB_USERNAME:dlqrevive}
     password: ${DB_PASSWORD:dlqrevive}
     driver-class-name: org.postgresql.Driver
-  sql:
-    init:
-      # Apply schema.sql (idempotent) on every startup so existing databases get upgraded.
-      mode: always
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    show-sql: false
-    open-in-view: false
+  flyway:
+    # Databases created before Flyway have tables but no history table: baseline them at
+    # version 0 so V1 (idempotent) still runs and upgrades them.
+    baseline-on-migrate: true
+    baseline-version: 0
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 

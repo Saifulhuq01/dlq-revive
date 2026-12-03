@@ -6,8 +6,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
-
 /**
  * AuditLogger — Logs every redrive action to PostgreSQL.
  * Every action is traceable: who, what, when, how many messages.
@@ -27,8 +25,8 @@ public class AuditLogger {
                            String user, String sessionId) {
         jdbcTemplate.update(
                 "INSERT INTO audit_trail (action, topic, message_count, \"user\", timestamp, session_id) " +
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                "REDRIVE", topic, produced, user, LocalDateTime.now(), sessionId);
+                "VALUES (?, ?, ?, ?, NOW(), ?)",
+                "REDRIVE", topic, produced, user, sessionId);
 
         log.info("Audit: REDRIVE by {} on {} — produced={}, skipped={}, failed={}, session={}",
                 user, topic, produced, skipped, failed, sessionId);
@@ -40,8 +38,8 @@ public class AuditLogger {
         // If we add full session tracking later, we should pass the actual session ID from the request.
         jdbcTemplate.update(
                 "INSERT INTO audit_trail (action, topic, message_count, \"user\", timestamp, session_id) " +
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                "BROWSE", topic, 0, user, LocalDateTime.now(), "browse-" + System.currentTimeMillis());
+                "VALUES (?, ?, ?, ?, NOW(), ?)",
+                "BROWSE", topic, 0, user, "browse-" + System.currentTimeMillis());
 
         log.debug("Audit: BROWSE by {} on {}:{} from offset {}", user, topic, partition, fromOffset);
     }

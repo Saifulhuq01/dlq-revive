@@ -1,12 +1,11 @@
 package com.dlqrevive.api;
 
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -24,7 +23,7 @@ public class TemplateController {
     public record TemplateResponse(String id, String name, String expression) {}
 
     @PostMapping
-    public ResponseEntity<?> saveTemplate(@RequestBody TemplateRequest request) {
+    public TemplateResponse saveTemplate(@RequestBody TemplateRequest request) {
         String user = "api-user"; // Default user
 
         // Check if user already has 1 template
@@ -33,16 +32,16 @@ public class TemplateController {
                 Integer.class, user);
 
         if (count != null && count >= 1) {
-            return ResponseEntity.status(402)
-                    .body(Map.of("error", "Free tier limit reached. Please upgrade to save more than 1 template."));
+            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
+                    "Free tier limit reached. Please upgrade to save more than 1 template.");
         }
 
         UUID id = UUID.randomUUID();
         jdbcTemplate.update(
-                "INSERT INTO transform_templates (id, name, expression, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
-                id, request.name(), request.expression(), user, LocalDateTime.now());
+                "INSERT INTO transform_templates (id, name, expression, created_by, created_at) VALUES (?, ?, ?, ?, NOW())",
+                id, request.name(), request.expression(), user);
 
-        return ResponseEntity.ok(new TemplateResponse(id.toString(), request.name(), request.expression()));
+        return new TemplateResponse(id.toString(), request.name(), request.expression());
     }
 
     @GetMapping

@@ -23,9 +23,9 @@ docker compose up -d
 
 For local development (infrastructure only):
 ```bash
-docker compose -f docker/docker-compose.yml up -d
-# Then run backend: cd backend && mvn spring-boot:run
-# And frontend: cd frontend && npm install && npx ng serve
+docker compose up -d kafka postgres
+# Then run backend: cd backend && ./mvnw spring-boot:run
+# And frontend: cd frontend && npm ci && npx ng serve
 ```
 
 ## What It Does

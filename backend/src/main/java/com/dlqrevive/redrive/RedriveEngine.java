@@ -163,13 +163,20 @@ public class RedriveEngine {
     /**
      * Redrives a batch: one metadata lookup and one fetch for all messages, then each message
      * individually. Reports every message's result to {@code onResult}; stops early if
-     * {@code keepGoing} turns false. Kafka connectivity errors propagate to the caller.
+     * {@code keepGoing} turns false. A missing target topic (404) and Kafka connectivity errors
+     * propagate to the caller before anything is produced.
      */
     void runBatch(Producer<byte[], byte[]> producer, RedriveRequest request, List<RedriveMessage> messages,
                   BiConsumer<RedriveMessage, Result> onResult, BooleanSupplier keepGoing) {
         String bootstrap = request.getBootstrapServers();
-        Set<String> topics = messages.stream().map(RedriveMessage::getTopic).collect(Collectors.toSet());
+        Set<String> topics = messages.stream().map(RedriveMessage::getTopic).collect(Collectors.toCollection(HashSet::new));
+        topics.add(request.getTargetTopic());
         Map<String, String> topicIds = sourceReader.topicIds(bootstrap, topics);
+        if (!topicIds.containsKey(request.getTargetTopic())) {
+            // Never let a typo create a topic (brokers with auto.create.topics.enable would).
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Target topic '" + request.getTargetTopic()
+                    + "' does not exist. Create it first; DLQ Revive never creates topics.");
+        }
         Map<RedriveMessage, SourceRecord> records = sourceReader.fetch(bootstrap,
                 messages.stream().filter(m -> topicIds.containsKey(m.getTopic())).toList());
 

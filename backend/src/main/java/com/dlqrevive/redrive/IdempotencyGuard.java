@@ -6,7 +6,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -58,23 +57,22 @@ public class IdempotencyGuard {
      * row-locked by Postgres.
      */
     public ClaimResult claim(RedriveKey key, String user) {
-        LocalDateTime now = LocalDateTime.now();
-
+        // All timestamps come from the database clock, so pods with skewed clocks agree on staleness.
         int inserted = jdbcTemplate.update(
                 "INSERT INTO redrive_log (topic, source_topic_id, partition, \"offset\", target_topic, status, " +
-                "redriven_at, updated_at, redriven_by) VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?, ?) " +
+                "redriven_at, updated_at, redriven_by) VALUES (?, ?, ?, ?, ?, 'PENDING', NOW(), NOW(), ?) " +
                 "ON CONFLICT (topic, source_topic_id, partition, \"offset\", target_topic) DO NOTHING",
-                key.topic(), key.topicId(), key.partition(), key.offset(), key.targetTopic(), now, now, user);
+                key.topic(), key.topicId(), key.partition(), key.offset(), key.targetTopic(), user);
         if (inserted == 1) {
             return ClaimResult.CLAIMED;
         }
 
         // Row exists: retry it if the previous attempt FAILED or was abandoned mid-produce.
         int reclaimed = jdbcTemplate.update(
-                "UPDATE redrive_log SET status = 'PENDING', updated_at = ?, redriven_by = ?, last_error = NULL " +
-                "WHERE " + KEY_WHERE + " AND (status = 'FAILED' OR (status = 'PENDING' AND updated_at < ?))",
-                now, user, key.topic(), key.topicId(), key.partition(), key.offset(), key.targetTopic(),
-                now.minus(STALE_CLAIM_AFTER));
+                "UPDATE redrive_log SET status = 'PENDING', updated_at = NOW(), redriven_by = ?, last_error = NULL " +
+                "WHERE " + KEY_WHERE + " AND (status = 'FAILED' OR (status = 'PENDING' AND updated_at < NOW() - make_interval(secs => ?)))",
+                user, key.topic(), key.topicId(), key.partition(), key.offset(), key.targetTopic(),
+                STALE_CLAIM_AFTER.toSeconds());
         if (reclaimed == 1) {
             log.info("Re-claimed {} for retry", key);
             return ClaimResult.CLAIMED;
@@ -91,8 +89,8 @@ public class IdempotencyGuard {
     /** Call only after Kafka acknowledged the produce. */
     public void markDone(RedriveKey key) {
         jdbcTemplate.update(
-                "UPDATE redrive_log SET status = 'DONE', updated_at = ?, last_error = NULL WHERE " + KEY_WHERE,
-                LocalDateTime.now(), key.topic(), key.topicId(), key.partition(), key.offset(), key.targetTopic());
+                "UPDATE redrive_log SET status = 'DONE', updated_at = NOW(), last_error = NULL WHERE " + KEY_WHERE,
+                key.topic(), key.topicId(), key.partition(), key.offset(), key.targetTopic());
     }
 
     /** Releases the claim so a later redrive can retry this message. */
@@ -100,8 +98,8 @@ public class IdempotencyGuard {
         String trimmed = error == null ? null
                 : error.length() > MAX_ERROR_LENGTH ? error.substring(0, MAX_ERROR_LENGTH) : error;
         jdbcTemplate.update(
-                "UPDATE redrive_log SET status = 'FAILED', updated_at = ?, last_error = ? WHERE " + KEY_WHERE,
-                LocalDateTime.now(), trimmed,
+                "UPDATE redrive_log SET status = 'FAILED', updated_at = NOW(), last_error = ? WHERE " + KEY_WHERE,
+                trimmed,
                 key.topic(), key.topicId(), key.partition(), key.offset(), key.targetTopic());
     }
 }

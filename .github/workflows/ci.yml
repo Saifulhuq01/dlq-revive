@@ -6,8 +6,8 @@ on:
     branches: [ main, dev ]
 
 jobs:
-  build-and-test:
-    name: Build & Test
+  backend:
+    name: Backend — build & test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,25 @@ jobs:
           # Reuse ~/.m2 between runs so CI rarely hits Maven Central (avoids 429 rate limits).
           cache: 'maven'
           cache-dependency-path: backend/pom.xml
-      - run: cd backend && mvn -B -ntp test
+      # Testcontainers (PostgreSQL) uses the runner's Docker daemon.
+      - run: cd backend && ./mvnw -B -ntp verify
+
+  frontend:
+    name: Frontend — build & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx ng build
+        working-directory: frontend
+      - run: npx ng test --watch=false
+        working-directory: frontend
 
   docker-build:
     name: Docker Build

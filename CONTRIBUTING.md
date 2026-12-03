@@ -8,7 +8,7 @@ Thank you for your interest in contributing to DLQ Revive!
 2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/dlq-revive.git`
 3. Create a feature branch: `git checkout -b feat/your-feature`
 4. Make your changes
-5. Run tests: `cd backend && mvn test`
+5. Run tests: `cd backend && ./mvnw test` and `cd frontend && npx ng test --watch=false`
 6. Commit: `git commit -m "feat: describe your change"`
 7. Push: `git push origin feat/your-feature`
 8. Open a Pull Request
@@ -19,7 +19,7 @@ Before contributing code, you **must** understand these rules. PRs violating the
 
 ### 1. JSONata Only for Transformations
 - **NEVER** use Groovy, JavaScript `eval()`, or any Turing-complete language for user-provided transformations
-- Use `Jsonata.of(expression).evaluate(jsonNode)` — that's the entire transform engine
+- Use `JsonataEngine.transform(json, expression)` — it parses with JSONata4Java and evaluates with a timeout and depth limit; never call `Expressions.evaluate` without them
 - Why: Groovy/JS = Remote Code Execution vulnerability as a feature
 
 ### 2. Paginated Kafka Reads

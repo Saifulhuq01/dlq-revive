@@ -92,7 +92,7 @@ describe('BrowseComponent', () => {
 
   it('shows the backend error message instead of an empty DLQ', () => {
     api.getPartitions.mockReturnValue(throwError(() => new HttpErrorResponse({
-      status: 404, error: { message: "Topic 'payments.dlq' does not exist" },
+      status: 404, error: { status: 404, title: 'Not Found', detail: "Topic 'payments.dlq' does not exist" },
     })));
 
     const c = create();

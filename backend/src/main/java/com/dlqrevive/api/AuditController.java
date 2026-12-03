@@ -3,9 +3,8 @@ package com.dlqrevive.api;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/dlq/audit")
@@ -19,7 +18,7 @@ public class AuditController {
     }
 
     public record AuditEntry(long id, String action, String topic, int messageCount,
-                             String user, String timestamp, String sessionId) {}
+                             String user, OffsetDateTime timestamp, String sessionId) {}
 
     @GetMapping
     public List<AuditEntry> getAuditTrail(
@@ -48,7 +47,7 @@ public class AuditController {
                         rs.getString("topic"),
                         rs.getInt("message_count"),
                         rs.getString("user"),
-                        rs.getString("timestamp"),
+                        rs.getObject("timestamp", OffsetDateTime.class),
                         rs.getString("session_id")
                 ), params.toArray());
     }
