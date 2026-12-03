@@ -83,8 +83,21 @@ When running the backend **locally** (outside Docker), the defaults work out of 
 - `KAFKA_BOOTSTRAP_SERVERS` defaults to `localhost:9092` (the `local` cluster)
 - `DB_URL` defaults to `jdbc:postgresql://localhost:5432/dlqrevive`
 
-`ng serve` proxies `/dlq` to `http://localhost:8080` (`frontend/proxy.conf.json`), and in
+`ng serve` proxies `/dlq` to `http://localhost:8080` (`frontend/proxy.conf.mjs`), and in
 Docker nginx proxies it to the backend, so no CORS setup is needed.
+
+### Port 8080 or 4200 already taken?
+
+- Docker Compose: set `BACKEND_PORT` / `FRONTEND_PORT` in `.env` (e.g. `BACKEND_PORT=8090`).
+- Local backend: `SERVER_PORT=8090 ./mvnw spring-boot:run`, then start the frontend with
+  `BACKEND_URL=http://localhost:8090 npx ng serve`.
+
+### `invalid flag: --release` or "DLQ Revive needs Java 17"
+
+Maven is running on an older Java. Point `JAVA_HOME` at a JDK 17+ for the backend, e.g.
+`JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./mvnw spring-boot:run` with Homebrew's
+`openjdk@17`. With jenv: `jenv add /opt/homebrew/opt/openjdk@17`, then `jenv local 17` in
+`backend/`.
 
 To connect to other clusters — including SASL/SSL ones like MSK, Confluent Cloud or Aiven —
 see [configuration.md](configuration.md). See `.env.example` for the Compose variables.

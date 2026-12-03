@@ -110,6 +110,28 @@
 
     <build>
         <plugins>
+            <!-- Fail early with a clear message instead of javac failing with "invalid flag" on Java 8. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                    <execution>
+                        <id>require-java-17</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <requireJavaVersion>
+                                    <version>[17,)</version>
+                                    <message>DLQ Revive needs Java 17 or newer, but Maven is running on Java ${java.specification.version} (JAVA_HOME=${env.JAVA_HOME}). Point JAVA_HOME at a JDK 17+ and run ./mvnw again (with jenv: jenv add &lt;jdk-17-home&gt;, then jenv local 17).</message>
+                                </requireJavaVersion>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

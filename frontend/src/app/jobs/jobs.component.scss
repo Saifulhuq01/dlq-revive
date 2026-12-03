@@ -18,6 +18,11 @@
 .job-form {
   margin-top: 16px;
 
+  // Room between a field's hint and the next field's floating outline label.
+  mat-form-field {
+    margin-bottom: 16px;
+  }
+
   .row {
     display: flex;
     flex-wrap: wrap;
