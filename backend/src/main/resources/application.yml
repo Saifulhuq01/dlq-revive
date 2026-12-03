@@ -9,6 +9,10 @@ spring:
     username: ${DB_USERNAME:dlqrevive}
     password: ${DB_PASSWORD:dlqrevive}
     driver-class-name: org.postgresql.Driver
+  sql:
+    init:
+      # Apply schema.sql (idempotent) on every startup so existing databases get upgraded.
+      mode: always
   jpa:
     hibernate:
       ddl-auto: validate

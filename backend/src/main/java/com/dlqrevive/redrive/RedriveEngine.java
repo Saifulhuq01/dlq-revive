@@ -3,30 +3,34 @@ package com.dlqrevive.redrive;
 import com.dlqrevive.audit.AuditLogger;
 import com.dlqrevive.transform.JsonataEngine;
 import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.time.LocalDateTime;
-import java.util.List;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 /**
- * RedriveEngine — Safely replays transformed DLQ messages to the target topic.
+ * RedriveEngine — Replays (optionally transformed) DLQ messages to a target topic.
  *
- * ARCHITECTURAL RULES:
- * - FREE TIER: Max 100 messages per redrive session. Enforced HERE, not in controller.
- * - IDEMPOTENCY: Every message checked against redrive_log before producing.
- *   INSERT log record BEFORE producing. UNIQUE constraint prevents duplicates.
- * - All operations are transactional.
+ * <p>Per message: transform → claim in redrive_log → produce and wait for the ack →
+ * mark DONE (or FAILED so it can be retried). There is deliberately NO transaction around the
+ * batch: each claim is committed immediately, so a crash mid-batch never "forgets" messages
+ * that were already produced. See {@link IdempotencyGuard} for the delivery semantics.
+ *
+ * <p>FREE TIER: max 100 messages per redrive request. Enforced here, not in the controller.
  */
 @Service
 public class RedriveEngine {
@@ -34,109 +38,67 @@ public class RedriveEngine {
     private static final Logger log = LoggerFactory.getLogger(RedriveEngine.class);
     private static final int FREE_TIER_MAX_MESSAGES = 100;
 
+    /** Header on every redriven record: "{sourceTopic}/{partition}/{offset}". Use it to de-duplicate downstream. */
+    public static final String ORIGIN_HEADER = "dlq-revive-origin";
+
+    /** Upper bound for one produce, slightly above the producer's delivery.timeout.ms. */
+    private static final long SEND_TIMEOUT_SECONDS = 35;
+
+    enum Outcome { PRODUCED, SKIPPED, FAILED }
+
     private final IdempotencyGuard idempotencyGuard;
     private final JsonataEngine jsonataEngine;
     private final AuditLogger auditLogger;
+    private final Function<String, Producer<String, String>> producerFactory;
 
+    @Autowired
     public RedriveEngine(IdempotencyGuard idempotencyGuard, JsonataEngine jsonataEngine,
                          AuditLogger auditLogger) {
+        this(idempotencyGuard, jsonataEngine, auditLogger, RedriveEngine::createProducer);
+    }
+
+    /** Visible for tests: lets a test supply a MockProducer. */
+    RedriveEngine(IdempotencyGuard idempotencyGuard, JsonataEngine jsonataEngine,
+                  AuditLogger auditLogger, Function<String, Producer<String, String>> producerFactory) {
         this.idempotencyGuard = idempotencyGuard;
         this.jsonataEngine = jsonataEngine;
         this.auditLogger = auditLogger;
+        this.producerFactory = producerFactory;
     }
 
     /**
      * Executes a redrive session: transforms and produces messages to the target topic.
      *
-     * @param request The redrive request containing source messages, target topic, and transform expression
-     * @return Summary of the redrive operation
+     * @param request source messages, target topic and optional JSONata expression
+     * @return summary of the redrive operation
      */
-    @Transactional
     public RedriveSummary executeRedrive(RedriveRequest request) {
-        // FREE TIER ENFORCEMENT — enforced in service layer, NOT controller
-        if (request.getMessages().size() > FREE_TIER_MAX_MESSAGES) {
-            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
-                    "Free tier limit: max " + FREE_TIER_MAX_MESSAGES + " messages per redrive session. " +
-                    "Upgrade to Team tier for unlimited bulk redrive. → https://dlqrevive.com/pricing");
-        }
+        enforceFreeTier(request);
 
         int produced = 0;
         int skipped = 0;
         int failed = 0;
 
-        KafkaProducer<String, String> producer = createProducer(request.getBootstrapServers());
-
-        try {
+        try (Producer<String, String> producer = producerFactory.apply(request.getBootstrapServers())) {
             for (RedriveMessage msg : request.getMessages()) {
-                // IDEMPOTENCY CHECK — prevents double-redrive on pod restart
-                if (idempotencyGuard.alreadyRedriven(msg.getTopic(), msg.getPartition(), msg.getOffset())) {
-                    log.info("Skipping already-redriven message: {}:{}:{}",
-                            msg.getTopic(), msg.getPartition(), msg.getOffset());
-                    skipped++;
-                    continue;
-                }
-
-                try {
-                    // Transform the message using JSONata (if expression provided)
-                    String transformedValue = msg.getValue();
-                    if (request.getExpression() != null && !request.getExpression().isBlank()) {
-                        transformedValue = jsonataEngine.transform(msg.getValue(), request.getExpression());
-                    }
-
-                    // LOG BEFORE PRODUCING — critical for idempotency
-                    idempotencyGuard.recordRedrive(msg.getTopic(), msg.getPartition(),
-                            msg.getOffset(), request.getUser());
-
-                    // Produce to target topic
-                    ProducerRecord<String, String> record = new ProducerRecord<>(
-                            request.getTargetTopic(), msg.getKey(), transformedValue);
-                    producer.send(record).get(); // Synchronous send for safety in fintech
-
-                    produced++;
-                    log.debug("Redrove message {}:{}:{} → {}",
-                            msg.getTopic(), msg.getPartition(), msg.getOffset(), request.getTargetTopic());
-
-                } catch (Exception e) {
-                    log.error("Failed to redrive message {}:{}:{}: {}",
-                            msg.getTopic(), msg.getPartition(), msg.getOffset(), e.getMessage());
-                    failed++;
+                switch (redriveOne(producer, request, msg)) {
+                    case PRODUCED -> produced++;
+                    case SKIPPED -> skipped++;
+                    case FAILED -> failed++;
                 }
             }
-        } finally {
-            producer.close();
         }
 
-        // Audit log the entire session
         auditLogger.logRedrive(request.getTargetTopic(), produced, skipped, failed,
                 request.getUser(), request.getSessionId());
 
-        RedriveSummary summary = RedriveSummary.builder()
-                .produced(produced)
-                .skipped(skipped)
-                .failed(failed)
-                .targetTopic(request.getTargetTopic())
-                .sessionId(request.getSessionId())
-                .build();
-
+        RedriveSummary summary = buildSummary(request, produced, skipped, failed);
         log.info("Redrive complete: {}", summary);
         return summary;
     }
 
-    private KafkaProducer<String, String> createProducer(String bootstrapServers) {
-        Properties props = new Properties();
-        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
-        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
-        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
-        props.put(ProducerConfig.ACKS_CONFIG, "all"); // Strongest durability
-        props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true");
-        return new KafkaProducer<>(props);
-    }
-
     public SseEmitter executeRedriveStream(RedriveRequest request) {
-        if (request.getMessages().size() > FREE_TIER_MAX_MESSAGES) {
-            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
-                    "Free tier limit: max " + FREE_TIER_MAX_MESSAGES + " messages per redrive session.");
-        }
+        enforceFreeTier(request);
 
         SseEmitter emitter = new SseEmitter(Long.MAX_VALUE);
         AtomicBoolean isRunning = new AtomicBoolean(true);
@@ -150,68 +112,147 @@ public class RedriveEngine {
             int skipped = 0;
             int failed = 0;
 
-            KafkaProducer<String, String> producer = createProducer(request.getBootstrapServers());
-
-            try {
+            try (Producer<String, String> producer = producerFactory.apply(request.getBootstrapServers())) {
                 for (RedriveMessage msg : request.getMessages()) {
                     if (!isRunning.get()) break;
 
-                    if (idempotencyGuard.alreadyRedriven(msg.getTopic(), msg.getPartition(), msg.getOffset())) {
-                        skipped++;
-                        emitProgress(emitter, produced, skipped, failed, "SKIPPED", msg);
-                        continue;
+                    Outcome outcome = redriveOne(producer, request, msg);
+                    switch (outcome) {
+                        case PRODUCED -> produced++;
+                        case SKIPPED -> skipped++;
+                        case FAILED -> failed++;
                     }
-
-                    try {
-                        String transformedValue = msg.getValue();
-                        if (request.getExpression() != null && !request.getExpression().isBlank()) {
-                            transformedValue = jsonataEngine.transform(msg.getValue(), request.getExpression());
-                        }
-
-                        idempotencyGuard.recordRedrive(msg.getTopic(), msg.getPartition(),
-                                msg.getOffset(), request.getUser());
-
-                        ProducerRecord<String, String> record = new ProducerRecord<>(
-                                request.getTargetTopic(), msg.getKey(), transformedValue);
-                        producer.send(record).get();
-
-                        produced++;
-                        emitProgress(emitter, produced, skipped, failed, "PRODUCED", msg);
-                        // Add a small delay for demo purposes to see the live events
-                        Thread.sleep(150);
-
-                    } catch (Exception e) {
-                        failed++;
-                        emitProgress(emitter, produced, skipped, failed, "FAILED", msg);
-                    }
+                    emitProgress(emitter, produced, skipped, failed, outcome.name(), msg);
                 }
-
-                auditLogger.logRedrive(request.getTargetTopic(), produced, skipped, failed,
-                        request.getUser(), request.getSessionId());
-
-                RedriveSummary summary = RedriveSummary.builder()
-                        .produced(produced)
-                        .skipped(skipped)
-                        .failed(failed)
-                        .targetTopic(request.getTargetTopic())
-                        .sessionId(request.getSessionId())
-                        .build();
-
-                emitter.send(SseEmitter.event().name("complete").data(summary));
-                emitter.complete();
-
             } catch (Exception e) {
-                log.error("Redrive stream failed", e);
+                // Most likely the client disconnected mid-stream; per-message state is already
+                // persisted, so nothing is lost — the remaining messages simply weren't attempted.
+                log.warn("Redrive stream interrupted: {}", e.getMessage());
+            }
+
+            auditLogger.logRedrive(request.getTargetTopic(), produced, skipped, failed,
+                    request.getUser(), request.getSessionId());
+
+            try {
+                emitter.send(SseEmitter.event().name("complete")
+                        .data(buildSummary(request, produced, skipped, failed)));
+                emitter.complete();
+            } catch (Exception e) {
                 emitter.completeWithError(e);
-            } finally {
-                producer.close();
             }
         }).start();
 
         return emitter;
     }
 
-    private void emitProgress(SseEmitter emitter, int produced, int skipped, int failed, String status, RedriveMessage msg) throws Exception {
+    /**
+     * Redrives a single message. Never throws: every failure becomes {@link Outcome#FAILED}
+     * and, if the message was claimed, its claim is released for a later retry.
+     */
+    Outcome redriveOne(Producer<String, String> producer, RedriveRequest request, RedriveMessage msg) {
+        String target = request.getTargetTopic();
+
+        // 1. Transform first — a bad expression must not claim anything.
+        String value;
+        try {
+            value = msg.getValue();
+            if (request.getExpression() != null && !request.getExpression().isBlank()) {
+                value = jsonataEngine.transform(msg.getValue(), request.getExpression());
+            }
+        } catch (Exception e) {
+            log.warn("Transform failed for {}:{}:{}: {}",
+                    msg.getTopic(), msg.getPartition(), msg.getOffset(), e.getMessage());
+            return Outcome.FAILED;
+        }
+
+        // 2. Claim — committed immediately, safe under concurrent redrives.
+        IdempotencyGuard.ClaimResult claim;
+        try {
+            claim = idempotencyGuard.claim(msg.getTopic(), msg.getPartition(), msg.getOffset(),
+                    target, request.getUser());
+        } catch (Exception e) {
+            log.error("Could not claim {}:{}:{} for redrive: {}",
+                    msg.getTopic(), msg.getPartition(), msg.getOffset(), e.getMessage());
+            return Outcome.FAILED;
+        }
+        if (claim != IdempotencyGuard.ClaimResult.CLAIMED) {
+            log.info("Skipping {}:{}:{} -> {} ({})",
+                    msg.getTopic(), msg.getPartition(), msg.getOffset(), target, claim);
+            return Outcome.SKIPPED;
+        }
+
+        // 3. Produce and wait for the broker ack.
+        try {
+            ProducerRecord<String, String> record = new ProducerRecord<>(target, msg.getKey(), value);
+            String origin = msg.getTopic() + "/" + msg.getPartition() + "/" + msg.getOffset();
+            record.headers().add(ORIGIN_HEADER, origin.getBytes(StandardCharsets.UTF_8));
+            producer.send(record).get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            String reason = e instanceof ExecutionException && e.getCause() != null
+                    ? e.getCause().toString() : e.toString();
+            log.error("Failed to redrive {}:{}:{} -> {}: {}",
+                    msg.getTopic(), msg.getPartition(), msg.getOffset(), target, reason);
+            releaseClaim(msg, target, reason);
+            return Outcome.FAILED;
+        }
+
+        // 4. Record success. If this update fails, the row stays PENDING and becomes
+        //    retryable after the stale window (at-least-once; the origin header dedupes).
+        try {
+            idempotencyGuard.markDone(msg.getTopic(), msg.getPartition(), msg.getOffset(), target);
+        } catch (Exception e) {
+            log.error("Produced {}:{}:{} -> {} but could not mark it DONE: {}",
+                    msg.getTopic(), msg.getPartition(), msg.getOffset(), target, e.getMessage());
+        }
+        return Outcome.PRODUCED;
+    }
+
+    private void releaseClaim(RedriveMessage msg, String target, String reason) {
+        try {
+            idempotencyGuard.markFailed(msg.getTopic(), msg.getPartition(), msg.getOffset(), target, reason);
+        } catch (Exception e) {
+            log.error("Could not release claim for {}:{}:{} -> {} (retryable after stale window): {}",
+                    msg.getTopic(), msg.getPartition(), msg.getOffset(), target, e.getMessage());
+        }
+    }
+
+    private void enforceFreeTier(RedriveRequest request) {
+        if (request.getMessages().size() > FREE_TIER_MAX_MESSAGES) {
+            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
+                    "Free tier limit: max " + FREE_TIER_MAX_MESSAGES + " messages per redrive session. " +
+                    "Upgrade to Team tier for unlimited bulk redrive. → https://dlqrevive.com/pricing");
+        }
+    }
+
+    private static RedriveSummary buildSummary(RedriveRequest request, int produced, int skipped, int failed) {
+        return RedriveSummary.builder()
+                .produced(produced)
+                .skipped(skipped)
+                .failed(failed)
+                .targetTopic(request.getTargetTopic())
+                .sessionId(request.getSessionId())
+                .build();
+    }
+
+    private static Producer<String, String> createProducer(String bootstrapServers) {
+        Properties props = new Properties();
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        props.put(ProducerConfig.ACKS_CONFIG, "all"); // Strongest durability
+        props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true");
+        // Bounded failure time so an unreachable cluster fails fast instead of hanging the request.
+        props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, "10000");
+        props.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "15000");
+        props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "30000");
+        return new KafkaProducer<>(props);
+    }
+
+    private void emitProgress(SseEmitter emitter, int produced, int skipped, int failed,
+                              String status, RedriveMessage msg) throws Exception {
         RedriveProgressEvent event = new RedriveProgressEvent(produced, skipped, failed, status, msg.getOffset());
         emitter.send(SseEmitter.event().name("progress").data(event));
     }
