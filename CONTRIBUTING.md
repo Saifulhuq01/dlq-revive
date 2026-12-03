@@ -28,10 +28,10 @@ Before contributing code, you **must** understand these rules. PRs violating the
 - Use `consumer.seek(partition, fromOffset)` and stop after `limit` records
 
 ### 3. Idempotent Redrives
-- Before producing any message: check `redrive_log` table
-- If offset already redriven → skip
-- INSERT log record before producing
-- This prevents double-redrive on pod restart
+- Before producing any message: claim it in `redrive_log` via `IdempotencyGuard.claim()` (key: source topic, partition, offset, target topic)
+- Not `CLAIMED` → skip. Claimed → produce, wait for the ack, then `markDone()`; on any failure `markFailed()` so it can be retried
+- **Never** wrap a redrive batch in one `@Transactional` — claims must commit immediately, or a crash mid-batch rolls them back and the retry produces duplicates
+- Semantics are at-least-once; the `dlq-revive-origin` header lets consumers de-duplicate
 
 ### 4. No subscribe() in View Mode
 - View mode uses `consumer.assign()` + `consumer.seek()` ONLY

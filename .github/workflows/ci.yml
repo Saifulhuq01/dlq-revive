@@ -16,3 +16,11 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
       - run: cd backend && mvn test
+
+  docker-build:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Builds exactly what the README Quick Start runs, from a clean checkout.
+      - run: docker compose build

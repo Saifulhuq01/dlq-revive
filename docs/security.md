@@ -33,9 +33,11 @@ This is not a limitation — it's the entire point.
 
 ### Redrive Mode
 - Only activated by explicit user confirmation
-- Every message checked against `redrive_log` before producing
-- Idempotent: pod restart cannot cause double-redrive
-- Producer uses `acks=all` for strongest durability guarantee
+- Every message is claimed in `redrive_log` (key: source topic, partition, offset, target topic) before producing
+- Each claim is committed immediately and moves `PENDING → DONE` after Kafka acknowledges the send, or `PENDING → FAILED` so it can be retried
+- A message already `DONE` for a target topic is never redriven to it again; concurrent redrives of the same message are safe
+- Delivery is **at-least-once**: if a pod dies after Kafka acknowledges a send but before the row is marked `DONE`, that message is retried after a 5-minute stale window. Every redriven record carries a `dlq-revive-origin: <topic>/<partition>/<offset>` header so consumers can de-duplicate
+- Producer uses `acks=all` with idempotence enabled for the strongest durability guarantee
 
 ## Data Security
 

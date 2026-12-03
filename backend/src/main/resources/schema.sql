@@ -1,5 +1,7 @@
 -- DLQ Revive — PostgreSQL Schema
--- Run this on first setup or via Flyway migration
+-- Every statement is idempotent: this file runs on first Postgres init (Docker)
+-- AND on every backend startup (spring.sql.init.mode=always), so it also
+-- upgrades databases created by older versions.
 
 CREATE TABLE IF NOT EXISTS redrive_log (
     id BIGSERIAL PRIMARY KEY,
@@ -7,9 +9,23 @@ CREATE TABLE IF NOT EXISTS redrive_log (
     partition INT NOT NULL,
     "offset" BIGINT NOT NULL,
     redriven_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    redriven_by VARCHAR(100) NOT NULL,
-    UNIQUE(topic, partition, "offset")
+    redriven_by VARCHAR(100) NOT NULL
 );
+
+-- Redrive state machine (one row per source message + target topic):
+--   PENDING -> claimed, produce in progress (or the pod died mid-produce)
+--   DONE    -> produced and acknowledged by Kafka; never redriven again
+--   FAILED  -> produce failed; a later redrive may retry it
+ALTER TABLE redrive_log ADD COLUMN IF NOT EXISTS target_topic VARCHAR(255) NOT NULL DEFAULT '';
+ALTER TABLE redrive_log ADD COLUMN IF NOT EXISTS status VARCHAR(16) NOT NULL DEFAULT 'DONE';
+ALTER TABLE redrive_log ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT NOW();
+ALTER TABLE redrive_log ADD COLUMN IF NOT EXISTS last_error VARCHAR(1000);
+
+-- Old key was (topic, partition, offset); the idempotency key now includes the target topic.
+ALTER TABLE redrive_log DROP CONSTRAINT IF EXISTS redrive_log_topic_partition_offset_key;
+DROP INDEX IF EXISTS idx_redrive_log_lookup;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_redrive_log_message_target
+    ON redrive_log(topic, partition, "offset", target_topic);
 
 CREATE TABLE IF NOT EXISTS transform_templates (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -30,6 +46,5 @@ CREATE TABLE IF NOT EXISTS audit_trail (
 );
 
 -- Indexes for common queries
-CREATE INDEX IF NOT EXISTS idx_redrive_log_lookup ON redrive_log(topic, partition, "offset");
 CREATE INDEX IF NOT EXISTS idx_audit_trail_user ON audit_trail("user", timestamp);
 CREATE INDEX IF NOT EXISTS idx_audit_trail_topic ON audit_trail(topic, timestamp);
