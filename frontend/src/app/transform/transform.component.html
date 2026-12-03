@@ -55,6 +55,21 @@
         </button>
       </div>
 
+      @if (hasAvro()) {
+        <div class="info-banner">
+          <mat-icon>schema</mat-icon>
+          <span>Avro values are shown as JSON and re-encoded with the schema each message was written with,
+            so the result must have exactly that schema's fields.</span>
+        </div>
+      }
+      @if (untransformable()) {
+        <div class="info-banner warn">
+          <mat-icon>info</mat-icon>
+          <span>{{ untransformable() }} selected message(s) are binary, Protobuf or tombstones: they can only be
+            redriven unchanged (expression <code>$</code>). With another expression they will fail.</span>
+        </div>
+      }
+
       @if (errorMsg()) {
         <div class="error-banner" role="alert">
           <mat-icon>error</mat-icon>
@@ -75,7 +90,8 @@
 
       <div class="panels-container">
         <div class="panel">
-          <h3>Original message</h3>
+          <h3>Original message @if (sampleFormat()) { <span class="format">{{ sampleFormat() }}</span> }</h3>
+          @if (sample()?.valueNote) { <p class="role-hint">{{ sample()?.valueNote }}</p> }
           <textarea class="code-editor input-editor" readonly [value]="originalInput()"></textarea>
         </div>
 

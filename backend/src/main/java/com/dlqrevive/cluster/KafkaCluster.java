@@ -9,11 +9,17 @@ import java.util.Map;
  * @param bootstrapServers broker addresses
  * @param properties       extra Kafka client properties: security.protocol, sasl.*, ssl.*, ...
  *                         May contain secrets, so it is never serialized or logged.
+ * @param schemaRegistry   the cluster's Schema Registry, or null if it has none
  */
-public record KafkaCluster(String name, String bootstrapServers, Map<String, String> properties) {
+public record KafkaCluster(String name, String bootstrapServers, Map<String, String> properties,
+                           SchemaRegistry schemaRegistry) {
 
     public KafkaCluster {
         properties = properties == null ? Map.of() : Map.copyOf(properties);
+    }
+
+    public KafkaCluster(String name, String bootstrapServers, Map<String, String> properties) {
+        this(name, bootstrapServers, properties, null);
     }
 
     /** "name (bootstrap)" — safe to log and to show in error messages. */

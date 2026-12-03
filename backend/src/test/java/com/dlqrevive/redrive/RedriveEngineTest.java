@@ -64,7 +64,8 @@ class RedriveEngineTest {
         LimitsProperties limits = new LimitsProperties();
         limits.setMaxMessagesPerRequest(100);
         engine = new RedriveEngine(guard, jsonata, audit, source,
-                ClusterRegistry.of(new KafkaCluster("local", "localhost:9092", null)), limits, cluster -> producer);
+                ClusterRegistry.of(new KafkaCluster("local", "localhost:9092", null)), limits,
+                com.dlqrevive.codec.TestCodecs.noRegistry(), cluster -> producer);
         when(source.topicIds(any(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID, TARGET, "target-id"));
         when(source.fetch(any(), anyCollection())).thenAnswer(inv -> {
             Collection<RedriveMessage> asked = inv.getArgument(1);
@@ -365,5 +366,18 @@ class RedriveEngineTest {
                     assertThat(e.getReason()).contains("limit is 100").contains("/dlq/jobs");
                 });
         verify(producer, never()).send(any());
+    }
+
+    @Test
+    @DisplayName("a binary (non-UTF-8) value cannot be transformed; the reason says to redrive it unchanged")
+    void binaryWithExpression_fails() {
+        inKafka.put(msg(9), new SourceRecord(null, new byte[]{(byte) 0xc3, (byte) 0x28}, List.of()));
+
+        RedriveSummary summary = engine.executeRedrive(request("$", msg(9)), "api-user");
+
+        assertThat(summary.getFailed()).isEqualTo(1);
+        assertThat(summary.getErrors().get(0).reason()).contains("binary").contains("without an expression");
+        verify(producer, never()).send(any());
+        verifyNoInteractions(guard);
     }
 }

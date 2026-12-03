@@ -16,7 +16,7 @@
             <mat-icon matPrefix>dns</mat-icon>
             <mat-select [value]="cluster()" (selectionChange)="selectCluster($event.value)" name="cluster">
               @for (c of clusters(); track c.name) {
-                <mat-option [value]="c.name">{{ c.name }} — {{ c.bootstrapServers }}</mat-option>
+                <mat-option [value]="c.name">{{ c.name }} — {{ c.bootstrapServers }}@if (c.schemaRegistry) { · Schema Registry }</mat-option>
               }
             </mat-select>
             <mat-hint>Clusters are configured on the server (see docs/configuration.md)</mat-hint>

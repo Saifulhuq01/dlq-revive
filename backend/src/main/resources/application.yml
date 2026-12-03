@@ -26,6 +26,10 @@ dlq-revive:
   clusters:
     local:
       bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+      schema-registry:
+        # Empty = no Schema Registry: Avro values are shown as base64 and redriven unchanged.
+        url: ${SCHEMA_REGISTRY_URL:}
+        basic-auth-user-info: ${SCHEMA_REGISTRY_USER_INFO:}
 
   limits:
     # Messages in one interactive redrive request. Whole partitions / offset ranges: redrive jobs.

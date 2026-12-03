@@ -3,6 +3,7 @@ package com.dlqrevive.redrive;
 import com.dlqrevive.audit.AuditLogger;
 import com.dlqrevive.cluster.ClusterRegistry;
 import com.dlqrevive.cluster.KafkaCluster;
+import com.dlqrevive.codec.ValueCodec;
 import com.dlqrevive.config.LimitsProperties;
 import com.dlqrevive.connector.KafkaConnector;
 import com.dlqrevive.transform.JsonataEngine;
@@ -81,10 +82,11 @@ class RedriveJobServiceTest {
         IdempotencyGuard guard = new IdempotencyGuard(jdbc);
         JsonataEngine jsonata = new JsonataEngine();
         AuditLogger audit = new AuditLogger(jdbc);
-        RedriveEngine engine = new RedriveEngine(guard, jsonata, audit, reader, clusters, limits, connector);
+        ValueCodec codec = com.dlqrevive.codec.TestCodecs.noRegistry();
+        RedriveEngine engine = new RedriveEngine(guard, jsonata, audit, reader, clusters, limits, codec, connector);
         ObjectMapper json = new ObjectMapper().registerModule(new JavaTimeModule());
         return new RedriveJobService(new RedriveJobRepository(jdbc, json), clusters, connector, reader, engine,
-                guard, jsonata, audit, limits, exec);
+                guard, jsonata, audit, limits, codec, exec);
     }
 
     private String topic(int partitions) throws Exception {

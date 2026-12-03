@@ -2,6 +2,7 @@ name: dlq-revive
 
 # Full stack:            docker compose up -d                       → http://localhost:4200
 # Infrastructure only:   docker compose up -d kafka postgres         (run backend/frontend locally)
+# With Avro:             SCHEMA_REGISTRY_URL=http://schema-registry:8081 docker compose --profile schema-registry up -d
 #
 # All ports are bound to 127.0.0.1 so nothing is exposed to your network by default.
 
@@ -62,6 +63,25 @@ services:
       timeout: 5s
       retries: 5
 
+  # Optional (profile "schema-registry"): for Avro / JSON Schema / Protobuf DLQs.
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.7.1
+    container_name: dlq-schema-registry
+    profiles: [ "schema-registry" ]
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka:29092
+    networks:
+      - dlq-network
+    mem_limit: 768m
+
   # --- Application Services ---
   backend:
     build:
@@ -80,6 +100,8 @@ services:
       DB_USERNAME: ${POSTGRES_USER:-dlqrevive}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-dlqrevive}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Set to http://schema-registry:8081 together with --profile schema-registry (see the top of this file).
+      SCHEMA_REGISTRY_URL: ${SCHEMA_REGISTRY_URL:-}
       # Sign in as "admin" with this password. "admin" is only acceptable because every port is
       # bound to 127.0.0.1 — set DLQ_REVIVE_ADMIN_PASSWORD in .env before exposing this anywhere.
       DLQ_REVIVE_ADMIN_PASSWORD: ${DLQ_REVIVE_ADMIN_PASSWORD:-admin}

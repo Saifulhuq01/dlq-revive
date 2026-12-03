@@ -11,7 +11,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
 import { MatCheckboxModule } from '@angular/material/checkbox';
-import { DlqApiService, DlqMessage, PartitionSummary, apiErrorMessage } from '../services/dlq-api.service';
+import { DlqApiService, DlqMessage, PartitionSummary, apiErrorMessage, formatLabel } from '../services/dlq-api.service';
 import { ConnectionConfig, ConnectionService } from '../services/connection.service';
 
 /**
@@ -215,6 +215,8 @@ export class BrowseComponent implements OnInit, OnDestroy {
       queryParams: { topic: this.topicName(), ...(partition !== null ? { partition } : {}) },
     });
   }
+
+  readonly formatLabel = formatLabel;
 
   truncateValue(value: string | null): string {
     if (!value) return '';

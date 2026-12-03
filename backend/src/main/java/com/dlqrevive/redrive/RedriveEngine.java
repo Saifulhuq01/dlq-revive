@@ -3,6 +3,7 @@ package com.dlqrevive.redrive;
 import com.dlqrevive.audit.AuditLogger;
 import com.dlqrevive.cluster.ClusterRegistry;
 import com.dlqrevive.cluster.KafkaCluster;
+import com.dlqrevive.codec.ValueCodec;
 import com.dlqrevive.config.LimitsProperties;
 import com.dlqrevive.connector.KafkaConnector;
 import com.dlqrevive.connector.KafkaErrors;
@@ -76,19 +77,20 @@ public class RedriveEngine {
     private final SourceReader sourceReader;
     private final ClusterRegistry clusters;
     private final LimitsProperties limits;
+    private final ValueCodec codec;
     private final Function<KafkaCluster, Producer<byte[], byte[]>> producerFactory;
 
     @Autowired
     public RedriveEngine(IdempotencyGuard idempotencyGuard, JsonataEngine jsonataEngine, AuditLogger auditLogger,
                          SourceReader sourceReader, ClusterRegistry clusters, LimitsProperties limits,
-                         KafkaConnector kafkaConnector) {
-        this(idempotencyGuard, jsonataEngine, auditLogger, sourceReader, clusters, limits,
+                         ValueCodec codec, KafkaConnector kafkaConnector) {
+        this(idempotencyGuard, jsonataEngine, auditLogger, sourceReader, clusters, limits, codec,
                 kafkaConnector::createProducer);
     }
 
     /** Visible for tests: lets a test supply a mock producer. */
     RedriveEngine(IdempotencyGuard idempotencyGuard, JsonataEngine jsonataEngine, AuditLogger auditLogger,
-                  SourceReader sourceReader, ClusterRegistry clusters, LimitsProperties limits,
+                  SourceReader sourceReader, ClusterRegistry clusters, LimitsProperties limits, ValueCodec codec,
                   Function<KafkaCluster, Producer<byte[], byte[]>> producerFactory) {
         this.idempotencyGuard = idempotencyGuard;
         this.jsonataEngine = jsonataEngine;
@@ -96,6 +98,7 @@ public class RedriveEngine {
         this.sourceReader = sourceReader;
         this.clusters = clusters;
         this.limits = limits;
+        this.codec = codec;
         this.producerFactory = producerFactory;
     }
 
@@ -215,15 +218,14 @@ public class RedriveEngine {
             return Result.failed("No message at " + where + " (deleted by retention/compaction or never existed)");
         }
 
-        // 1. Transform first — a bad expression must not claim anything.
+        // 1. Transform first — a bad expression must not claim anything. The value is decoded
+        //    (Avro / JSON Schema / text), transformed, and encoded back into the same format.
         byte[] value = source.value();
         if (request.getExpression() != null && !request.getExpression().isBlank()) {
-            if (value == null) {
-                return Result.failed("Message is a tombstone (null value); nothing to transform");
-            }
             try {
-                value = jsonataEngine.transform(new String(value, StandardCharsets.UTF_8), request.getExpression())
-                        .getBytes(StandardCharsets.UTF_8);
+                value = transform(request, value).bytes();
+            } catch (ValueCodec.CodecException e) {
+                return Result.failed(e.getMessage());
             } catch (Exception e) {
                 log.warn("Transform failed for {}: {}", where, e.getMessage());
                 return Result.failed("Transform failed: " + e.getMessage());
@@ -313,6 +315,12 @@ public class RedriveEngine {
         }
         auditLogger.logRedrive(user, cluster.name(), request.getTargetTopic(), request.getMessages().size(),
                 tally.produced, tally.skipped, tally.failed, request.getSessionId(), detail.toString());
+    }
+
+    /** Decode → JSONata → encode, in the value's own format. Shared with dry runs. */
+    ValueCodec.Transformed transform(RedriveRequest request, byte[] value) {
+        KafkaCluster cluster = clusters.get(request.getCluster());
+        return codec.transform(cluster, value, text -> jsonataEngine.transform(text, request.getExpression()));
     }
 
     private void enforceLimit(RedriveRequest request) {

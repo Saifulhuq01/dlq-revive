@@ -3,6 +3,8 @@ package com.dlqrevive.redrive;
 import com.dlqrevive.audit.AuditLogger;
 import com.dlqrevive.cluster.ClusterRegistry;
 import com.dlqrevive.cluster.KafkaCluster;
+import com.dlqrevive.codec.DecodedValue;
+import com.dlqrevive.codec.ValueCodec;
 import com.dlqrevive.config.LimitsProperties;
 import com.dlqrevive.connector.KafkaConnector;
 import com.dlqrevive.connector.KafkaErrors;
@@ -25,7 +27,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,21 +67,24 @@ public class RedriveJobService {
     private final JsonataEngine jsonataEngine;
     private final AuditLogger auditLogger;
     private final LimitsProperties limits;
+    private final ValueCodec codec;
     private final Executor executor;
     private final Map<UUID, AtomicBoolean> cancelFlags = new ConcurrentHashMap<>();
 
     @Autowired
     public RedriveJobService(RedriveJobRepository repository, ClusterRegistry clusters, KafkaConnector kafkaConnector,
                              SourceReader sourceReader, RedriveEngine redriveEngine, IdempotencyGuard idempotencyGuard,
-                             JsonataEngine jsonataEngine, AuditLogger auditLogger, LimitsProperties limits) {
+                             JsonataEngine jsonataEngine, AuditLogger auditLogger, LimitsProperties limits,
+                             ValueCodec codec) {
         this(repository, clusters, kafkaConnector, sourceReader, redriveEngine, idempotencyGuard, jsonataEngine,
-                auditLogger, limits, jobExecutor(limits.getJobThreads()));
+                auditLogger, limits, codec, jobExecutor(limits.getJobThreads()));
     }
 
     /** Visible for tests: a direct executor runs the job inside submit(). */
     RedriveJobService(RedriveJobRepository repository, ClusterRegistry clusters, KafkaConnector kafkaConnector,
                       SourceReader sourceReader, RedriveEngine redriveEngine, IdempotencyGuard idempotencyGuard,
-                      JsonataEngine jsonataEngine, AuditLogger auditLogger, LimitsProperties limits, Executor executor) {
+                      JsonataEngine jsonataEngine, AuditLogger auditLogger, LimitsProperties limits, ValueCodec codec,
+                      Executor executor) {
         this.repository = repository;
         this.clusters = clusters;
         this.kafkaConnector = kafkaConnector;
@@ -90,6 +94,7 @@ public class RedriveJobService {
         this.jsonataEngine = jsonataEngine;
         this.auditLogger = auditLogger;
         this.limits = limits;
+        this.codec = codec;
         this.executor = executor;
     }
 
@@ -248,7 +253,7 @@ public class RedriveJobService {
                             break outer;
                         }
                         c.scanned++;
-                        process(r, job, request, user, topicId, producer, c, errors, samples);
+                        process(r, cluster, job, request, user, topicId, producer, c, errors, samples);
                     }
                     if (System.currentTimeMillis() - lastFlush >= PROGRESS_EVERY_MS) {
                         repository.progress(id, c);
@@ -301,11 +306,13 @@ public class RedriveJobService {
         return ranges;
     }
 
-    private void process(ConsumerRecord<byte[], byte[]> r, RedriveJob job, RedriveRequest request, String user,
-                         String topicId, Producer<byte[], byte[]> producer, RedriveJobRepository.Counters c,
-                         List<RedriveError> errors, List<Map<String, Object>> samples) {
+    private void process(ConsumerRecord<byte[], byte[]> r, KafkaCluster cluster, RedriveJob job,
+                         RedriveRequest request, String user, String topicId, Producer<byte[], byte[]> producer,
+                         RedriveJobRepository.Counters c, List<RedriveError> errors,
+                         List<Map<String, Object>> samples) {
         RedriveMessage msg = RedriveMessage.builder().topic(r.topic()).partition(r.partition()).offset(r.offset()).build();
-        String text = r.value() == null ? null : new String(r.value(), StandardCharsets.UTF_8);
+        DecodedValue decoded = codec.decode(cluster, r.value());
+        String text = decoded.transformable() ? decoded.text() : null;
 
         if (job.filter() != null) {
             try {
@@ -320,14 +327,17 @@ public class RedriveJobService {
         }
 
         if (job.dryRun()) {
-            String after = text;
+            // Same decode → transform → encode as a real run, so schema mismatches show up here.
+            String before = decoded.text();
+            String after = before;
             if (job.expression() != null) {
-                if (text == null) {
-                    fail(c, errors, msg, "Message is a tombstone (null value); nothing to transform");
-                    return;
-                }
                 try {
-                    after = jsonataEngine.transform(text, job.expression());
+                    ValueCodec.Transformed t = redriveEngine.transform(request, r.value());
+                    before = t.before();
+                    after = t.after();
+                } catch (ValueCodec.CodecException e) {
+                    fail(c, errors, msg, e.getMessage());
+                    return;
                 } catch (Exception e) {
                     fail(c, errors, msg, "Transform failed: " + e.getMessage());
                     return;
@@ -342,7 +352,8 @@ public class RedriveJobService {
                     Map<String, Object> sample = new LinkedHashMap<>();
                     sample.put("partition", r.partition());
                     sample.put("offset", r.offset());
-                    sample.put("before", truncate(text));
+                    sample.put("format", decoded.format().name());
+                    sample.put("before", truncate(before));
                     sample.put("after", truncate(after));
                     samples.add(sample);
                 }

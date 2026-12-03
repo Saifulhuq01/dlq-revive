@@ -15,7 +15,8 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 
 import {
-  DlqApiService, DlqMessage, RedriveRequest, RedriveSummary, TransformTemplate, apiErrorMessage,
+  DlqApiService, DlqMessage, RedriveRequest, RedriveSummary, TransformTemplate, apiErrorMessage, formatLabel,
+  isTransformable,
 } from '../services/dlq-api.service';
 import { ConnectionService } from '../services/connection.service';
 import { AuthService } from '../auth/auth.service';
@@ -67,6 +68,13 @@ export class TransformComponent implements OnInit {
   readonly sampleIndex = signal(0);
   readonly sample = computed<DlqMessage | null>(() => this.messages()[this.sampleIndex()] ?? null);
   readonly originalInput = computed(() => pretty(this.sample()?.value ?? ''));
+  readonly sampleFormat = computed(() => {
+    const s = this.sample();
+    return s ? formatLabel(s) : null;
+  });
+  /** Selected messages whose value cannot be transformed (binary, Protobuf, tombstones). */
+  readonly untransformable = computed(() => this.messages().filter(m => !isTransformable(m)).length);
+  readonly hasAvro = computed(() => this.messages().some(m => m.valueFormat === 'AVRO'));
   readonly partitionsLabel = computed(() => [...new Set(this.messages().map(m => m.partition))].join(', '));
 
   readonly expression = signal('$');
