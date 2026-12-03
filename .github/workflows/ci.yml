@@ -15,7 +15,10 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-      - run: cd backend && mvn test
+          # Reuse ~/.m2 between runs so CI rarely hits Maven Central (avoids 429 rate limits).
+          cache: 'maven'
+          cache-dependency-path: backend/pom.xml
+      - run: cd backend && mvn -B -ntp test
 
   docker-build:
     name: Docker Build
