@@ -26,9 +26,10 @@ Before contributing code, you **must** understand these rules. PRs violating the
 - **NEVER** load all messages from a topic into memory
 - API enforces `limit` parameter (max 100)
 - Use `consumer.seek(partition, fromOffset)` and stop after `limit` records
+- Redrive jobs stream: poll a batch, process it, move on — never collect a partition in a list
 
 ### 3. Idempotent Redrives
-- Before producing any message: claim it in `redrive_log` via `IdempotencyGuard.claim()` (key: source topic, partition, offset, target topic)
+- Before producing any message: claim it in `redrive_log` via `IdempotencyGuard.claim()` (key: source topic and its topic ID, partition, offset, target topic). Interactive redrives and jobs both go through `RedriveEngine.redriveOne`
 - Not `CLAIMED` → skip. Claimed → produce, wait for the ack, then `markDone()`; on any failure `markFailed()` so it can be retried
 - **Never** wrap a redrive batch in one `@Transactional` — claims must commit immediately, or a crash mid-batch rolls them back and the retry produces duplicates
 - Semantics are at-least-once; the `dlq-revive-origin` header lets consumers de-duplicate
@@ -42,19 +43,21 @@ Before contributing code, you **must** understand these rules. PRs violating the
 - No `@SuppressWarnings("unchecked")`
 - No `System.out.println` — use SLF4J
 - All Kafka consumers wrapped in try-finally for `close()`
-- All write operations use `@Transactional`
+- Database writes that must be atomic together use `@Transactional` — but never around redrive claims (rule 3)
 - Error responses use RFC 7807 ProblemDetail format
 
 ## What Belongs Here (and What Doesn't)
 
 | ✅ Belongs in this repo | ❌ Does NOT belong |
 |------------------------|-------------------|
-| Kafka connection/read | SSO/SAML code |
-| JSONata transformation | Stripe billing |
-| Single redrive (≤100) | Multi-tenancy |
-| Idempotency guard | Team roles |
-| Audit logging | Bulk redrive (>100) |
-| Docker Compose setup | Terraform/K8s |
+| Kafka connection/read (any SASL/SSL setup) | SSO/SAML code |
+| JSONata transformation | Billing |
+| Redrive: selected messages and background jobs | Multi-tenancy |
+| Schema Registry decoding (Avro, JSON Schema) | Terraform/K8s |
+| Idempotency guard | |
+| Users and roles (VIEWER / OPERATOR / ADMIN) | |
+| Audit logging | |
+| Docker Compose setup | |
 
 Enterprise and SaaS features are maintained in a separate private repository.
 
@@ -62,7 +65,8 @@ Enterprise and SaaS features are maintained in a separate private repository.
 
 - Use GitHub Issues
 - Include: Kafka version, Spring Boot version, steps to reproduce
-- For security vulnerabilities: email security@dlqrevive.com (do NOT open a public issue)
+- For security vulnerabilities: report them privately through
+  [GitHub security advisories](https://github.com/Saifulhuq01/dlq-revive/security/advisories/new) (do NOT open a public issue)
 
 ## Code of Conduct
 

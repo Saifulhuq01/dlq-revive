@@ -53,13 +53,30 @@ cannot hang a request thread or crash the backend.
 - Producer uses `acks=all` with idempotence enabled, and bounded timeouts so an unreachable cluster fails in seconds
 - Messages that fail (deleted by retention, bad transform, send error) are reported back with a reason
 
+### Redrive Jobs
+- A job is a redrive of a whole partition or offset range that runs in the backend. Every
+  message goes through the same claim → produce → mark path as an interactive redrive, so the
+  guarantees above apply per message, and retrying a cancelled, failed or interrupted job only
+  redrives what is missing
+- A dry run reads and transforms but never produces, and does not claim anything
+- Starting, cancelling and retrying jobs needs `OPERATOR`; jobs are audited with their filter,
+  expression and counts
+
+## Schema Registry
+
+- Registry URLs and credentials come only from server configuration, like Kafka clusters;
+  clients cannot point the backend at another URL. Only `http(s)` URLs are accepted, and
+  redirects are not followed
+- DLQ Revive only calls `GET /schemas/ids/{id}`; it never registers or changes schemas
+- `basic-auth-user-info` is never logged or returned by the API
+
 ## Data Security
 
 - No API keys or secrets in code — use environment variables
 - PostgreSQL credentials via `DB_USERNAME` / `DB_PASSWORD` env vars
 - No data leaves the user's infrastructure (self-hosted)
 - Every API call is authenticated (HTTP Basic, stateless) and authorized by role:
-  `VIEWER` can browse and preview, `OPERATOR` can also redrive and manage templates
+  `VIEWER` can browse and preview, `OPERATOR` can also redrive, run redrive jobs and manage templates
   (see [configuration.md](configuration.md#users-and-roles))
 - The audit trail records the authenticated user — never a client-supplied name — for every
   browse, preview, redrive (with produced / skipped / failed counts and the expression used)
@@ -72,6 +89,7 @@ cannot hang a request thread or crash the backend.
 
 If you discover a security vulnerability, **do NOT open a public GitHub issue**.
 
-Email: security@dlqrevive.com
+Report it privately through GitHub:
+[Security → Report a vulnerability](https://github.com/Saifulhuq01/dlq-revive/security/advisories/new).
 
 We will respond within 48 hours and coordinate disclosure.
