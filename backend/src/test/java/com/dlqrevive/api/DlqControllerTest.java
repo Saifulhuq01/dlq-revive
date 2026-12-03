@@ -3,6 +3,8 @@ package com.dlqrevive.api;
 import com.dlqrevive.audit.AuditLogger;
 import com.dlqrevive.reader.DLQMessage;
 import com.dlqrevive.reader.DLQReader;
+import com.dlqrevive.reader.MessagePage;
+import com.dlqrevive.reader.PartitionSummary;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -53,6 +55,10 @@ class DlqControllerTest {
     @MockBean
     private com.dlqrevive.redrive.RedriveEngine redriveEngine;
 
+    private static MessagePage page(List<DLQMessage> messages) {
+        return new MessagePage("payments.dlq", 0, 0, messages.size(), 0, messages.size(), false, messages);
+    }
+
     // ===== HAPPY PATH TESTS =====
 
     @Nested
@@ -74,7 +80,7 @@ class DlqControllerTest {
                     .build();
 
             when(dlqReader.readMessages(eq("localhost:9092"), eq("payments.dlq"), eq(0), eq(0L), eq(10)))
-                    .thenReturn(List.of(msg));
+                    .thenReturn(page(List.of(msg)));
 
             // Act + Assert
             mockMvc.perform(get("/dlq/payments.dlq/messages")
@@ -84,10 +90,10 @@ class DlqControllerTest {
                             .param("limit", "10"))
                     .andExpect(status().isOk())
                     .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                    .andExpect(jsonPath("$[0].topic").value("payments.dlq"))
-                    .andExpect(jsonPath("$[0].key").value("key-0"))
-                    .andExpect(jsonPath("$[0].offset").value(0))
-                    .andExpect(jsonPath("$[0].value").value("{\"orderId\":\"ORD-1\",\"amount\":500}"));
+                    .andExpect(jsonPath("$.messages[0].topic").value("payments.dlq"))
+                    .andExpect(jsonPath("$.messages[0].key").value("key-0"))
+                    .andExpect(jsonPath("$.messages[0].offset").value(0))
+                    .andExpect(jsonPath("$.messages[0].value").value("{\"orderId\":\"ORD-1\",\"amount\":500}"));
         }
 
         @Test
@@ -95,25 +101,39 @@ class DlqControllerTest {
         void getMessages_optionalParamsDefault_usesDefaults() throws Exception {
             // Only bootstrapServers is required — partition, fromOffset, limit have defaults
             when(dlqReader.readMessages(eq("localhost:9092"), eq("payments.dlq"), eq(0), eq(0L), eq(10)))
-                    .thenReturn(Collections.emptyList());
+                    .thenReturn(page(Collections.emptyList()));
 
             mockMvc.perform(get("/dlq/payments.dlq/messages")
                             .param("bootstrapServers", "localhost:9092"))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$").isArray())
-                    .andExpect(jsonPath("$").isEmpty());
+                    .andExpect(jsonPath("$.messages").isArray())
+                    .andExpect(jsonPath("$.messages").isEmpty());
         }
 
         @Test
         @DisplayName("Empty topic returns empty array, not null or error")
         void getMessages_emptyTopic_returnsEmptyArray() throws Exception {
             when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
-                    .thenReturn(Collections.emptyList());
+                    .thenReturn(page(Collections.emptyList()));
 
             mockMvc.perform(get("/dlq/empty.dlq/messages")
                             .param("bootstrapServers", "localhost:9092"))
                     .andExpect(status().isOk())
-                    .andExpect(content().json("[]"));
+                    .andExpect(jsonPath("$.messages").isEmpty())
+                    .andExpect(jsonPath("$.hasMore").value(false));
+        }
+
+        @Test
+        @DisplayName("GET /dlq/{topic}/partitions lists partitions with offsets")
+        void getPartitions_returnsSummaries() throws Exception {
+            when(dlqReader.listPartitions("localhost:9092", "payments.dlq")).thenReturn(List.of(
+                    new PartitionSummary(0, 0, 3, 3), new PartitionSummary(1, 2, 10, 8)));
+
+            mockMvc.perform(get("/dlq/payments.dlq/partitions").param("bootstrapServers", "localhost:9092"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[1].partition").value(1))
+                    .andExpect(jsonPath("$[1].beginningOffset").value(2))
+                    .andExpect(jsonPath("$[1].messageCount").value(8));
         }
 
         @Test
@@ -144,6 +164,22 @@ class DlqControllerTest {
             mockMvc.perform(get("/dlq/payments.dlq/messages"))
                     .andExpect(status().isBadRequest());
         }
+
+        @Test
+        @DisplayName("limit=0, negative partition or negative offset return 400 and never reach Kafka")
+        void getMessages_invalidPaging_returns400() throws Exception {
+            mockMvc.perform(get("/dlq/payments.dlq/messages")
+                            .param("bootstrapServers", "localhost:9092").param("limit", "0"))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(get("/dlq/payments.dlq/messages")
+                            .param("bootstrapServers", "localhost:9092").param("partition", "-1"))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(get("/dlq/payments.dlq/messages")
+                            .param("bootstrapServers", "localhost:9092").param("fromOffset", "-5"))
+                    .andExpect(status().isBadRequest());
+
+            verifyNoInteractions(dlqReader);
+        }
     }
 
     // ===== AUDIT LOGGING TESTS =====
@@ -159,7 +195,7 @@ class DlqControllerTest {
             // AuditLogger.logBrowse() MUST be called on every request.
             // If this test fails, the audit trail has gaps → compliance violation in fintech.
             when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
-                    .thenReturn(Collections.emptyList());
+                    .thenReturn(page(Collections.emptyList()));
 
             mockMvc.perform(get("/dlq/payments.dlq/messages")
                             .param("bootstrapServers", "localhost:9092")
@@ -197,17 +233,19 @@ class DlqControllerTest {
                     .build();
 
             when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
-                    .thenReturn(List.of(msg));
+                    .thenReturn(page(List.of(msg)));
 
             mockMvc.perform(get("/dlq/payments.dlq/messages")
                             .param("bootstrapServers", "localhost:9092"))
-                    .andExpect(jsonPath("$[0].topic").exists())
-                    .andExpect(jsonPath("$[0].partition").exists())
-                    .andExpect(jsonPath("$[0].offset").exists())
-                    .andExpect(jsonPath("$[0].key").exists())
-                    .andExpect(jsonPath("$[0].value").exists())
-                    .andExpect(jsonPath("$[0].timestamp").exists())
-                    .andExpect(jsonPath("$[0].headers").exists());
+                    .andExpect(jsonPath("$.messages[0].topic").exists())
+                    .andExpect(jsonPath("$.messages[0].partition").exists())
+                    .andExpect(jsonPath("$.messages[0].offset").exists())
+                    .andExpect(jsonPath("$.messages[0].key").exists())
+                    .andExpect(jsonPath("$.messages[0].value").exists())
+                    .andExpect(jsonPath("$.messages[0].timestamp").exists())
+                    .andExpect(jsonPath("$.messages[0].headers").exists())
+                    .andExpect(jsonPath("$.nextOffset").exists())
+                    .andExpect(jsonPath("$.hasMore").exists());
         }
     }
 

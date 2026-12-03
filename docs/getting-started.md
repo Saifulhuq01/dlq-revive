@@ -86,7 +86,8 @@ See `docker/.env.example` for all available environment variables.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/dlq/{topic}/messages?partition=0&fromOffset=0&limit=50` | Browse DLQ messages (paginated) |
+| GET | `/dlq/{topic}/partitions?bootstrapServers=...` | List partitions with beginning/end offsets and message counts |
+| GET | `/dlq/{topic}/messages?bootstrapServers=...&partition=0&fromOffset=0&limit=50` | One page of messages (max 100). Returns `messages`, `nextOffset` and `hasMore` — pass `nextOffset` as the next `fromOffset` |
 | POST | `/dlq/transform/preview` | Preview JSONata transformation |
 | POST | `/dlq/redrive` | Execute redrive (max 100 msgs free) |
 | GET | `/dlq/audit` | View audit trail |

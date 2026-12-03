@@ -26,7 +26,9 @@ public class DLQMessage {
         Map<String, String> headersMap = new LinkedHashMap<>();
         if (record.headers() != null) {
             record.headers().forEach(header ->
-                    headersMap.put(header.key(), new String(header.value(), StandardCharsets.UTF_8)));
+                    // Kafka allows null header values; one such header must not break the whole page.
+                    headersMap.put(header.key(),
+                            header.value() == null ? null : new String(header.value(), StandardCharsets.UTF_8)));
         }
 
         return DLQMessage.builder()

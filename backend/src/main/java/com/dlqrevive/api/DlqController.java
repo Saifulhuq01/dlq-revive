@@ -1,12 +1,14 @@
 package com.dlqrevive.api;
 
-import com.dlqrevive.reader.DLQMessage;
 import com.dlqrevive.reader.DLQReader;
+import com.dlqrevive.reader.MessagePage;
+import com.dlqrevive.reader.PartitionSummary;
 import com.dlqrevive.redrive.RedriveEngine;
 import com.dlqrevive.redrive.RedriveRequest;
 import com.dlqrevive.redrive.RedriveSummary;
 import com.dlqrevive.transform.JsonataEngine;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
@@ -34,16 +36,22 @@ public class DlqController {
         this.redriveEngine = redriveEngine;
     }
 
+    @GetMapping("/{topic}/partitions")
+    public List<PartitionSummary> getPartitions(
+            @PathVariable String topic,
+            @RequestParam String bootstrapServers) {
+        log.info("REST request to list partitions of topic: {}", topic);
+        return dlqReader.listPartitions(bootstrapServers, topic);
+    }
+
     @GetMapping("/{topic}/messages")
-    public List<DLQMessage> getMessages(
+    public MessagePage getMessages(
             @PathVariable String topic,
             @RequestParam String bootstrapServers,
-            // Defaulting to partition 0 because DLQs are often single-partitioned.
-            // If the topic has multiple partitions, the frontend will need to loop or
-            // specify it.
-            @RequestParam(defaultValue = "0") int partition,
-            @RequestParam(defaultValue = "0") long fromOffset,
-            @RequestParam(defaultValue = "10") int limit) {
+            @RequestParam(defaultValue = "0") @Min(0) int partition,
+            @RequestParam(defaultValue = "0") @Min(0) long fromOffset,
+            // Values above 100 are capped by DLQReader, not rejected.
+            @RequestParam(defaultValue = "10") @Min(1) int limit) {
 
         log.info("REST request to read messages from topic: {}, partition: {}, fromOffset: {}, limit: {}",
                 topic, partition, fromOffset, limit);

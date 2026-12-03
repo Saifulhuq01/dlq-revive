@@ -4,14 +4,21 @@ import com.dlqrevive.connector.KafkaConnector;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.KafkaException;
+import org.apache.kafka.common.PartitionInfo;
+import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -29,7 +36,9 @@ public class DLQReader {
 
     private static final Logger log = LoggerFactory.getLogger(DLQReader.class);
     private static final int MAX_PAGE_SIZE = 100;
-    private static final Duration POLL_TIMEOUT = Duration.ofMillis(2000);
+    private static final Duration POLL_TIMEOUT = Duration.ofMillis(1000);
+    private static final Duration METADATA_TIMEOUT = Duration.ofSeconds(10);
+    private static final int MAX_EMPTY_POLLS = 3;
 
     private final KafkaConnector kafkaConnector;
 
@@ -38,62 +47,118 @@ public class DLQReader {
     }
 
     /**
-     * Reads a paginated batch of messages from a DLQ topic.
-     *
-     * @param bootstrapServers Kafka broker addresses
-     * @param topic            DLQ topic name
-     * @param partition        Partition to read from
-     * @param fromOffset       Starting offset (inclusive)
-     * @param limit            Number of messages to fetch (capped at 100)
-     * @return List of DLQ messages with metadata
+     * Lists the partitions of a topic with their current beginning and end offsets.
      */
-    public List<DLQMessage> readMessages(String bootstrapServers, String topic,
-                                          int partition, long fromOffset, int limit) {
-        // Hard cap at MAX_PAGE_SIZE — NEVER allow unlimited reads
-        int effectiveLimit = Math.min(limit, MAX_PAGE_SIZE);
-        List<DLQMessage> messages = new ArrayList<>(effectiveLimit);
-
-        KafkaConsumer<String, String> consumer = kafkaConnector.createReadOnlyConsumer(
-                bootstrapServers, topic + "-" + partition);
-
+    public List<PartitionSummary> listPartitions(String bootstrapServers, String topic) {
+        KafkaConsumer<String, String> consumer = openConsumer(bootstrapServers, topic + "-partitions");
         try {
-            kafkaConnector.assignAndSeek(consumer, topic, partition, fromOffset);
+            List<TopicPartition> partitions = requireTopic(consumer, topic).stream()
+                    .map(info -> new TopicPartition(topic, info.partition()))
+                    .sorted(Comparator.comparingInt(TopicPartition::partition))
+                    .toList();
+            Map<TopicPartition, Long> begin = consumer.beginningOffsets(partitions, METADATA_TIMEOUT);
+            Map<TopicPartition, Long> end = consumer.endOffsets(partitions, METADATA_TIMEOUT);
 
-            int fetched = 0;
-            int emptyPolls = 0;
+            return partitions.stream()
+                    .map(tp -> new PartitionSummary(tp.partition(), begin.get(tp), end.get(tp),
+                            end.get(tp) - begin.get(tp)))
+                    .toList();
+        } catch (KafkaException e) {
+            throw translate(e, bootstrapServers);
+        } finally {
+            consumer.close();
+        }
+    }
 
-            // emptyPolls < 3: Kafka consumer.poll() can sometimes return empty even if there are 
-            // messages in the topic, especially on the first few polls. We give it 3 tries before giving up.
-            while (fetched < effectiveLimit && emptyPolls < 3) {
-                ConsumerRecords<String, String> records = consumer.poll(POLL_TIMEOUT);
+    /**
+     * Reads one page of messages from a single partition.
+     *
+     * <p>Offset-aware: a {@code fromOffset} past the end returns an empty page instead of
+     * letting {@code auto.offset.reset} silently jump back to the beginning, and a
+     * {@code fromOffset} already removed by retention starts at the first available offset.
+     *
+     * @param limit messages per page, capped at {@value #MAX_PAGE_SIZE}
+     */
+    public MessagePage readMessages(String bootstrapServers, String topic,
+                                    int partition, long fromOffset, int limit) {
+        // Hard cap at MAX_PAGE_SIZE — NEVER allow unlimited reads
+        int effectiveLimit = Math.max(1, Math.min(limit, MAX_PAGE_SIZE));
 
-                if (records.isEmpty()) {
-                    emptyPolls++;
-                    if (fetched > 0) break; // Don't wait for more if we already have some messages!
-                    continue;
-                }
-
-                for (ConsumerRecord<String, String> record : records) {
-                    if (fetched >= effectiveLimit) break;
-
-                    messages.add(DLQMessage.from(record));
-                    fetched++;
-                }
+        KafkaConsumer<String, String> consumer = openConsumer(bootstrapServers, topic + "-" + partition);
+        try {
+            List<PartitionInfo> infos = requireTopic(consumer, topic);
+            if (infos.stream().noneMatch(info -> info.partition() == partition)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Partition " + partition +
+                        " does not exist; topic '" + topic + "' has " + infos.size() + " partition(s)");
             }
 
-            // NEVER call commitSync() or commitAsync() here
-            // This is view-only mode — offsets are NOT manipulated
+            TopicPartition tp = new TopicPartition(topic, partition);
+            long beginning = consumer.beginningOffsets(List.of(tp), METADATA_TIMEOUT).get(tp);
+            long end = consumer.endOffsets(List.of(tp), METADATA_TIMEOUT).get(tp);
+            long start = Math.max(fromOffset, beginning);
 
-            log.info("Read {} messages from {}:{} starting at offset {}",
-                    messages.size(), topic, partition, fromOffset);
+            if (start >= end) {
+                return new MessagePage(topic, partition, end, end, beginning, end, false, List.of());
+            }
 
+            List<DLQMessage> messages = new ArrayList<>(effectiveLimit);
+            kafkaConnector.assignAndSeek(consumer, topic, partition, start);
+
+            int emptyPolls = 0;
+            // Stop at the page limit or at the end offset measured above. Empty polls are allowed a
+            // few retries because the first poll after assign() often returns nothing.
+            while (messages.size() < effectiveLimit && emptyPolls < MAX_EMPTY_POLLS) {
+                ConsumerRecords<String, String> records = consumer.poll(POLL_TIMEOUT);
+                for (ConsumerRecord<String, String> record : records.records(tp)) {
+                    if (record.offset() >= end || messages.size() >= effectiveLimit) break;
+                    messages.add(DLQMessage.from(record));
+                }
+                if (consumer.position(tp, METADATA_TIMEOUT) >= end) break;
+                if (records.isEmpty()) emptyPolls++;
+            }
+
+            // NEVER call commitSync() or commitAsync() here — view-only mode.
+
+            long next = messages.isEmpty()
+                    ? Math.max(start, Math.min(consumer.position(tp, METADATA_TIMEOUT), end))
+                    : messages.get(messages.size() - 1).getOffset() + 1;
+
+            log.info("Read {} messages from {}:{} offsets [{}, {}) of [{}, {})",
+                    messages.size(), topic, partition, start, next, beginning, end);
+            return new MessagePage(topic, partition, start, next, beginning, end, next < end, messages);
+
+        } catch (KafkaException e) {
+            throw translate(e, bootstrapServers);
         } finally {
             // ALWAYS close the consumer — no resource leaks
             consumer.close();
-            log.debug("Closed consumer for {}:{}", topic, partition);
         }
+    }
 
-        return messages;
+    private KafkaConsumer<String, String> openConsumer(String bootstrapServers, String clientId) {
+        try {
+            return kafkaConnector.createReadOnlyConsumer(bootstrapServers, clientId);
+        } catch (KafkaException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Invalid bootstrap servers '" + bootstrapServers + "': " + cause.getMessage(), e);
+        }
+    }
+
+    private List<PartitionInfo> requireTopic(KafkaConsumer<String, String> consumer, String topic) {
+        List<PartitionInfo> infos = consumer.partitionsFor(topic, METADATA_TIMEOUT);
+        if (infos == null || infos.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Topic '" + topic + "' does not exist");
+        }
+        return infos;
+    }
+
+    private ResponseStatusException translate(KafkaException e, String bootstrapServers) {
+        if (e instanceof org.apache.kafka.common.errors.TimeoutException) {
+            return new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT,
+                    "Timed out reaching Kafka at '" + bootstrapServers + "'. Check the address and that the broker is up.", e);
+        }
+        return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Kafka error: " + e.getMessage(), e);
     }
 
     public SseEmitter streamMessages(String bootstrapServers, String topic, int partition, long fromOffset) {
