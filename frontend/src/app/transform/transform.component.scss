@@ -208,3 +208,19 @@
 @keyframes spin {
   100% { transform: rotate(360deg); }
 }
+
+.redrive-errors {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  color: #c62828;
+  font-size: 13px;
+
+  code {
+    font-family: 'Roboto Mono', monospace;
+  }
+}
+
+.progress-reason {
+  margin-left: 6px;
+  opacity: 0.8;
+}

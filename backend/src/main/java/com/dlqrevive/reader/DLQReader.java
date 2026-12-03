@@ -1,6 +1,7 @@
 package com.dlqrevive.reader;
 
 import com.dlqrevive.connector.KafkaConnector;
+import com.dlqrevive.connector.KafkaErrors;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -12,15 +13,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * DLQReader — Paginated, memory-safe DLQ message reader.
@@ -64,7 +62,7 @@ public class DLQReader {
                             end.get(tp) - begin.get(tp)))
                     .toList();
         } catch (KafkaException e) {
-            throw translate(e, bootstrapServers);
+            throw KafkaErrors.translate(e, bootstrapServers);
         } finally {
             consumer.close();
         }
@@ -128,7 +126,7 @@ public class DLQReader {
             return new MessagePage(topic, partition, start, next, beginning, end, next < end, messages);
 
         } catch (KafkaException e) {
-            throw translate(e, bootstrapServers);
+            throw KafkaErrors.translate(e, bootstrapServers);
         } finally {
             // ALWAYS close the consumer — no resource leaks
             consumer.close();
@@ -139,9 +137,7 @@ public class DLQReader {
         try {
             return kafkaConnector.createReadOnlyConsumer(bootstrapServers, clientId);
         } catch (KafkaException e) {
-            Throwable cause = e.getCause() != null ? e.getCause() : e;
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Invalid bootstrap servers '" + bootstrapServers + "': " + cause.getMessage(), e);
+            throw KafkaErrors.translate(e, bootstrapServers);
         }
     }
 
@@ -151,51 +147,5 @@ public class DLQReader {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Topic '" + topic + "' does not exist");
         }
         return infos;
-    }
-
-    private ResponseStatusException translate(KafkaException e, String bootstrapServers) {
-        if (e instanceof org.apache.kafka.common.errors.TimeoutException) {
-            return new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT,
-                    "Timed out reaching Kafka at '" + bootstrapServers + "'. Check the address and that the broker is up.", e);
-        }
-        return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Kafka error: " + e.getMessage(), e);
-    }
-
-    public SseEmitter streamMessages(String bootstrapServers, String topic, int partition, long fromOffset) {
-        SseEmitter emitter = new SseEmitter(Long.MAX_VALUE);
-        AtomicBoolean isRunning = new AtomicBoolean(true);
-
-        emitter.onCompletion(() -> isRunning.set(false));
-        emitter.onTimeout(() -> isRunning.set(false));
-        emitter.onError(e -> isRunning.set(false));
-
-        new Thread(() -> {
-            try (KafkaConsumer<String, String> consumer = kafkaConnector.createReadOnlyConsumer(
-                    bootstrapServers, "stream-" + UUID.randomUUID().toString().substring(0, 8))) {
-                
-                kafkaConnector.assignAndSeek(consumer, topic, partition, fromOffset);
-                emitter.send(SseEmitter.event().name("connected").data("{}"));
-                
-                while (isRunning.get()) {
-                    ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(1000));
-                    for (ConsumerRecord<String, String> record : records) {
-                        if (!isRunning.get()) break;
-                        try {
-                            emitter.send(DLQMessage.from(record));
-                        } catch (Exception e) {
-                            isRunning.set(false);
-                            emitter.completeWithError(e);
-                            return;
-                        }
-                    }
-                }
-                emitter.complete();
-            } catch (Exception e) {
-                log.error("Error in SSE stream for topic {}: {}", topic, e.getMessage());
-                emitter.completeWithError(e);
-            }
-        }).start();
-
-        return emitter;
     }
 }

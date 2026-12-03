@@ -101,7 +101,19 @@ export class DlqApiService {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(request)
-      }).then(response => {
+      }).then(async response => {
+        if (!response.ok) {
+          // Validation / limit / Kafka errors come back as JSON before any stream starts.
+          let message = `Redrive failed (HTTP ${response.status})`;
+          try {
+            const body = await response.json();
+            message = body.message || body.detail || body.error || message;
+          } catch {
+            // non-JSON error body: keep the status message
+          }
+          this.zone.run(() => observer.error(new Error(message)));
+          return;
+        }
         const reader = response.body?.getReader();
         const decoder = new TextDecoder();
 
@@ -160,12 +172,18 @@ export interface AuditEntry {
   sessionId: string;
 }
 
+/** Coordinates only: the server re-reads the original record (key, value bytes, headers) from Kafka. */
 export interface RedriveMessage {
   topic: string;
   partition: number;
   offset: number;
-  key: string | null;
-  value: string;
+}
+
+export interface RedriveError {
+  topic: string;
+  partition: number;
+  offset: number;
+  reason: string;
 }
 
 export interface RedriveRequest {
@@ -183,4 +201,6 @@ export interface RedriveSummary {
   failed: number;
   targetTopic: string;
   sessionId: string;
+  /** The first few failures with their reasons. */
+  errors: RedriveError[];
 }

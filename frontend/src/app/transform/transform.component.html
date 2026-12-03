@@ -79,6 +79,7 @@
           <div class="progress-header">
             <mat-icon class="spin-icon">sync</mat-icon>
             <span>Live Progress: {{ redriveProgress.status }}</span>
+            <span *ngIf="redriveProgress.reason" class="progress-reason">({{ redriveProgress.reason }})</span>
           </div>
           <div class="progress-stats">
             <span class="stat produced">Produced: <strong>{{ redriveProgress.produced }}</strong></span>
@@ -96,6 +97,12 @@
             → <strong>{{ redriveSummary.targetTopic }}</strong>
           </span>
         </div>
+
+        <ul *ngIf="redriveSummary?.errors?.length" class="redrive-errors">
+          <li *ngFor="let e of redriveSummary!.errors">
+            <code>{{ e.topic }}:{{ e.partition }}:{{ e.offset }}</code> — {{ e.reason }}
+          </li>
+        </ul>
 
         <div *ngIf="redriveError" class="redrive-result error-result">
           <mat-icon>error</mat-icon>

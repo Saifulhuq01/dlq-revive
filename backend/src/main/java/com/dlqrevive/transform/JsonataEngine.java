@@ -13,16 +13,19 @@ import org.springframework.stereotype.Service;
  * JsonataEngine — Safe, declarative JSON-to-JSON transformation.
  *
  * SECURITY RULE: JSONata ONLY. NEVER Groovy. NEVER JavaScript eval().
- * JSONata is a purely declarative query/transform language with:
- * - Zero system access
- * - Zero file access
- * - Zero network access
- * - Safe to execute in any sandbox
+ * JSONata has no system, file or network access, so user expressions cannot reach the host.
+ * It IS Turing-complete (recursive functions), so every evaluation is bounded by a timeout
+ * and a maximum call depth to stop runaway expressions from exhausting CPU or the stack.
  */
 @Service
 public class JsonataEngine {
 
     private static final Logger log = LoggerFactory.getLogger(JsonataEngine.class);
+    /** Max wall-clock time for one evaluation. */
+    static final long TIMEOUT_MS = 2_000;
+    /** Max function-call depth for one evaluation. */
+    static final int MAX_DEPTH = 200;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
@@ -38,7 +41,9 @@ public class JsonataEngine {
             JsonNode inputData = objectMapper.readTree(jsonInput);
 
             Expressions expr = Expressions.parse(expression);
-            JsonNode result = expr.evaluate(inputData);
+            // Bounded evaluation: JSONata supports recursive functions, so an expression like
+            // ($f := function($n){ $f($n+1) }; $f(0)) would otherwise run until StackOverflowError.
+            JsonNode result = expr.evaluate(inputData, TIMEOUT_MS, MAX_DEPTH);
 
             if (result == null || result.isNull()) {
                 throw new TransformationException("JSONata expression returned null. " +
@@ -51,6 +56,10 @@ public class JsonataEngine {
 
         } catch (TransformationException e) {
             throw e;
+        } catch (StackOverflowError e) {
+            // Safety net in case the depth limit is not reached first (very deep JSON input, etc.)
+            log.warn("JSONata evaluation overflowed the stack");
+            throw new TransformationException("Expression recursed too deeply (max depth " + MAX_DEPTH + ")");
         } catch (Exception e) {
             log.error("JSONata transformation failed: {}", e.getMessage());
             throw new TransformationException("Transformation failed: " + e.getMessage(), e);

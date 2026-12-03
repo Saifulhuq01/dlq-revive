@@ -240,4 +240,32 @@ class JsonataEngineTest {
             }, "Prototype access attempt should fail safely, not crash the JVM");
         }
     }
+
+    // ===== RESOURCE LIMITS =====
+
+    @Nested
+    @DisplayName("Resource Limits — runaway expressions must fail cleanly, not crash the server")
+    class ResourceLimits {
+
+        @Test
+        @DisplayName("Infinite recursion throws TransformationException instead of StackOverflowError")
+        void infiniteRecursion_isBounded() {
+            long start = System.currentTimeMillis();
+
+            TransformationException e = assertThrows(TransformationException.class,
+                    () -> engine.transform("{\"a\":1}", "($f := function($n){ $f($n+1) }; $f(0))"));
+
+            assertNotNull(e.getMessage());
+            assertTrue(System.currentTimeMillis() - start < 10_000, "Should fail fast");
+        }
+
+        @Test
+        @DisplayName("Legitimate recursion well under the depth limit still works")
+        void boundedRecursion_works() {
+            String result = engine.transform("{\"n\":50}",
+                    "($f := function($n){ $n <= 0 ? 0 : 1 + $f($n - 1) }; { \"depth\": $f(n) })");
+
+            assertEquals("{\"depth\":50}", result);
+        }
+    }
 }

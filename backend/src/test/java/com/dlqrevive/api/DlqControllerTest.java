@@ -274,9 +274,9 @@ class DlqControllerTest {
                     "user": "api-user",
                     "sessionId": "sess-001",
                     "messages": [
-                        {"topic":"payments.dlq","partition":0,"offset":0,"key":null,"value":"{\\"id\\":1}"},
-                        {"topic":"payments.dlq","partition":0,"offset":1,"key":null,"value":"{\\"id\\":2}"},
-                        {"topic":"payments.dlq","partition":0,"offset":2,"key":null,"value":"{\\"id\\":3}"}
+                        {"topic":"payments.dlq","partition":0,"offset":0},
+                        {"topic":"payments.dlq","partition":0,"offset":1},
+                        {"topic":"payments.dlq","partition":0,"offset":2}
                     ]
                 }
                 """;
