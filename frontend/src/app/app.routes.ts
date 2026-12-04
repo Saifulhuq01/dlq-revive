@@ -3,11 +3,15 @@ import { ConnectComponent } from './connect/connect.component';
 import { BrowseComponent } from './browse/browse.component';
 import { TransformComponent } from './transform/transform.component';
 import { AuditComponent } from './audit/audit.component';
+import { LoginComponent } from './login/login.component';
+import { authGuard } from './auth/auth.guard';
 
 export const routes: Routes = [
   { path: '', redirectTo: 'connect', pathMatch: 'full' },
-  { path: 'connect', component: ConnectComponent },
-  { path: 'browse', component: BrowseComponent },
-  { path: 'transform', component: TransformComponent },
-  { path: 'audit', component: AuditComponent },
+  { path: 'login', component: LoginComponent, title: 'Sign in · DLQ Revive' },
+  { path: 'connect', component: ConnectComponent, canActivate: [authGuard], title: 'Connect · DLQ Revive' },
+  { path: 'browse', component: BrowseComponent, canActivate: [authGuard], title: 'Browse · DLQ Revive' },
+  { path: 'transform', component: TransformComponent, canActivate: [authGuard], title: 'Transform · DLQ Revive' },
+  { path: 'audit', component: AuditComponent, canActivate: [authGuard], title: 'Audit · DLQ Revive' },
+  { path: '**', redirectTo: 'connect' },
 ];

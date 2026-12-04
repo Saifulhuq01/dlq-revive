@@ -1,0 +1,36 @@
+<div class="page-container">
+  <mat-card class="login-card">
+    <mat-card-header>
+      <mat-icon mat-card-avatar>lock</mat-icon>
+      <mat-card-title>Sign in</mat-card-title>
+      <mat-card-subtitle>DLQ Revive</mat-card-subtitle>
+    </mat-card-header>
+    <form (ngSubmit)="submit()">
+      <mat-card-content class="form-content">
+        <mat-form-field appearance="outline">
+          <mat-label>Username</mat-label>
+          <input matInput name="username" autocomplete="username" required
+                 [ngModel]="username()" (ngModelChange)="username.set($event)">
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Password</mat-label>
+          <input matInput name="password" type="password" autocomplete="current-password" required
+                 [ngModel]="password()" (ngModelChange)="password.set($event)">
+        </mat-form-field>
+        @if (error()) {
+          <div class="error-banner" role="alert"><mat-icon>error</mat-icon><span>{{ error() }}</span></div>
+        }
+        <p class="hint">
+          First run? The user is <code>admin</code>; the password is <code>DLQ_REVIVE_ADMIN_PASSWORD</code>,
+          or the one printed in the backend log if that is not set.
+        </p>
+      </mat-card-content>
+      <mat-card-actions>
+        <button mat-flat-button color="primary" type="submit" [disabled]="busy() || !username() || !password()">
+          <mat-icon>login</mat-icon>
+          Sign in
+        </button>
+      </mat-card-actions>
+    </form>
+  </mat-card>
+</div>

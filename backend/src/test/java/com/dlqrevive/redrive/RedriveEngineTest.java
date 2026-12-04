@@ -96,7 +96,6 @@ class RedriveEngineTest {
                 .targetTopic(TARGET)
                 .expression(expression)
                 .messages(List.of(messages))
-                .user("api-user")
                 .sessionId("sess-1")
                 .build();
     }
@@ -117,7 +116,7 @@ class RedriveEngineTest {
         when(guard.claim(key(1), "api-user")).thenReturn(ClaimResult.CLAIMED);
         sendSucceeds();
 
-        RedriveSummary summary = engine.executeRedrive(request(null, m));
+        RedriveSummary summary = engine.executeRedrive(request(null, m), "api-user");
 
         assertThat(summary.getProduced()).isEqualTo(1);
         assertThat(summary.getErrors()).isEmpty();
@@ -143,7 +142,7 @@ class RedriveEngineTest {
         when(guard.claim(key(2), "api-user")).thenReturn(ClaimResult.CLAIMED);
         sendSucceeds();
 
-        engine.executeRedrive(request("  ", m));
+        engine.executeRedrive(request("  ", m), "api-user");
 
         verify(producer).send(sent.capture());
         assertThat(sent.getValue().value()).isEqualTo(avroLike);
@@ -164,7 +163,7 @@ class RedriveEngineTest {
         when(guard.claim(key(3), "api-user")).thenReturn(ClaimResult.CLAIMED);
         sendSucceeds();
 
-        engine.executeRedrive(request(null, m));
+        engine.executeRedrive(request(null, m), "api-user");
 
         verify(producer).send(sent.capture());
         List<String> keys = new ArrayList<>();
@@ -182,7 +181,7 @@ class RedriveEngineTest {
         when(guard.claim(key(4), "api-user")).thenReturn(ClaimResult.CLAIMED);
         sendSucceeds();
 
-        engine.executeRedrive(request("$merge([$, {\"fixed\": true}])", m));
+        engine.executeRedrive(request("$merge([$, {\"fixed\": true}])", m), "api-user");
 
         verify(producer).send(sent.capture());
         assertThat(sent.getValue().value()).isEqualTo(bytes("{\"id\":4,\"fixed\":true}"));
@@ -192,7 +191,7 @@ class RedriveEngineTest {
     @Test
     @DisplayName("a message no longer in Kafka fails with a reason and is never claimed")
     void missingSource_failsWithReason() {
-        RedriveSummary summary = engine.executeRedrive(request(null, msg(5)));
+        RedriveSummary summary = engine.executeRedrive(request(null, msg(5)), "api-user");
 
         assertThat(summary.getFailed()).isEqualTo(1);
         assertThat(summary.getErrors()).singleElement().satisfies(e -> {
@@ -208,7 +207,7 @@ class RedriveEngineTest {
     void missingTopic_failsWithReason() {
         when(source.topicIds(any(), anySet())).thenReturn(Map.of(TARGET, "target-id"));
 
-        RedriveSummary summary = engine.executeRedrive(request(null, stored(6)));
+        RedriveSummary summary = engine.executeRedrive(request(null, stored(6)), "api-user");
 
         assertThat(summary.getFailed()).isEqualTo(1);
         assertThat(summary.getErrors().get(0).reason()).contains("does not exist");
@@ -220,7 +219,7 @@ class RedriveEngineTest {
     void missingTarget_is404() {
         when(source.topicIds(any(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID));
 
-        assertThatThrownBy(() -> engine.executeRedrive(request(null, stored(17))))
+        assertThatThrownBy(() -> engine.executeRedrive(request(null, stored(17)), "api-user"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
                     assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
                     assertThat(e.getReason()).contains("Target topic 'payments.retry' does not exist");
@@ -235,7 +234,7 @@ class RedriveEngineTest {
         RedriveMessage m = msg(7);
         inKafka.put(m, new SourceRecord(bytes("k7"), null, List.of()));
 
-        RedriveSummary summary = engine.executeRedrive(request("$", m));
+        RedriveSummary summary = engine.executeRedrive(request("$", m), "api-user");
 
         assertThat(summary.getFailed()).isEqualTo(1);
         assertThat(summary.getErrors().get(0).reason()).contains("tombstone");
@@ -249,7 +248,7 @@ class RedriveEngineTest {
         when(guard.claim(key(8), "api-user")).thenReturn(ClaimResult.CLAIMED);
         when(producer.send(any())).thenReturn(CompletableFuture.failedFuture(new TimeoutException("broker down")));
 
-        RedriveSummary summary = engine.executeRedrive(request(null, m));
+        RedriveSummary summary = engine.executeRedrive(request(null, m), "api-user");
 
         assertThat(summary.getFailed()).isEqualTo(1);
         assertThat(summary.getErrors().get(0).reason()).contains("broker down");
@@ -265,7 +264,7 @@ class RedriveEngineTest {
         when(guard.claim(key(9), "api-user")).thenReturn(ClaimResult.ALREADY_DONE);
         when(guard.claim(key(10), "api-user")).thenReturn(ClaimResult.IN_PROGRESS);
 
-        RedriveSummary summary = engine.executeRedrive(request(null, a, b));
+        RedriveSummary summary = engine.executeRedrive(request(null, a, b), "api-user");
 
         assertThat(summary.getSkipped()).isEqualTo(2);
         assertThat(summary.getErrors()).isEmpty();
@@ -278,7 +277,7 @@ class RedriveEngineTest {
         RedriveMessage m = stored(11);
         when(jsonata.transform(anyString(), eq("bad"))).thenThrow(new TransformationException("boom"));
 
-        RedriveSummary summary = engine.executeRedrive(request("bad", m));
+        RedriveSummary summary = engine.executeRedrive(request("bad", m), "api-user");
 
         assertThat(summary.getFailed()).isEqualTo(1);
         assertThat(summary.getErrors().get(0).reason()).isEqualTo("Transform failed: boom");
@@ -292,7 +291,7 @@ class RedriveEngineTest {
         RedriveMessage m = stored(12);
         when(guard.claim(any(), any())).thenThrow(new RuntimeException("db down"));
 
-        RedriveSummary summary = engine.executeRedrive(request(null, m));
+        RedriveSummary summary = engine.executeRedrive(request(null, m), "api-user");
 
         assertThat(summary.getFailed()).isEqualTo(1);
         verify(producer, never()).send(any());
@@ -311,12 +310,13 @@ class RedriveEngineTest {
                 .thenReturn(CompletableFuture.failedFuture(new TimeoutException("x")))
                 .thenReturn(CompletableFuture.completedFuture((RecordMetadata) null));
 
-        RedriveSummary summary = engine.executeRedrive(request(null, a, b, c));
+        RedriveSummary summary = engine.executeRedrive(request(null, a, b, c), "api-user");
 
         assertThat(summary.getProduced()).isEqualTo(1);
         assertThat(summary.getSkipped()).isEqualTo(1);
         assertThat(summary.getFailed()).isEqualTo(1);
-        verify(audit).logRedrive(TARGET, 1, 1, 1, "api-user", "sess-1");
+        verify(audit).logRedrive(eq("api-user"), eq("local"), eq(TARGET), eq(3), eq(1), eq(1), eq(1),
+                eq("sess-1"), eq("from payments.dlq"));
         verify(producer).close();
     }
 
@@ -325,10 +325,11 @@ class RedriveEngineTest {
     void kafkaTimeout_translatedAndAudited() {
         when(source.topicIds(any(), anySet())).thenThrow(new TimeoutException("no brokers"));
 
-        assertThatThrownBy(() -> engine.executeRedrive(request(null, stored(16))))
+        assertThatThrownBy(() -> engine.executeRedrive(request(null, stored(16)), "api-user"))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT));
-        verify(audit).logRedrive(TARGET, 0, 0, 0, "api-user", "sess-1");
+        verify(audit).logRedrive(eq("api-user"), eq("local"), eq(TARGET), eq(1), eq(0), eq(0), eq(0),
+                eq("sess-1"), contains("aborted: Timed out reaching cluster local"));
     }
 
     @Test
@@ -337,7 +338,7 @@ class RedriveEngineTest {
         RedriveRequest request = request(null, stored(18));
         request.setCluster("prod");
 
-        assertThatThrownBy(() -> engine.executeRedrive(request))
+        assertThatThrownBy(() -> engine.executeRedrive(request, "api-user"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
                     assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
                     assertThat(e.getReason()).contains("Unknown cluster 'prod'").contains("local");
@@ -355,7 +356,7 @@ class RedriveEngineTest {
         RedriveRequest request = request(null);
         request.setMessages(messages);
 
-        assertThatThrownBy(() -> engine.executeRedrive(request)).hasMessageContaining("Free tier limit");
+        assertThatThrownBy(() -> engine.executeRedrive(request, "api-user")).hasMessageContaining("Free tier limit");
         verify(producer, never()).send(any());
     }
 }

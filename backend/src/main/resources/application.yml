@@ -27,6 +27,12 @@ dlq-revive:
     local:
       bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
+  security:
+    # Password of the built-in "admin" user. When empty, one is generated and logged at startup.
+    # Add more users (VIEWER / OPERATOR / ADMIN) under dlq-revive.security.users — see
+    # docs/configuration.md.
+    admin-password: ${DLQ_REVIVE_ADMIN_PASSWORD:}
+
 logging:
   level:
     com.dlqrevive: INFO

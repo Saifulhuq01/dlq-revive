@@ -1,6 +1,9 @@
 package com.dlqrevive.api;
 
+import com.dlqrevive.security.SecurityConfig;
 import org.junit.jupiter.api.DisplayName;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -18,6 +21,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(AuditController.class)
+@Import(SecurityConfig.class)
+@WithMockUser(username = "alice", roles = {"VIEWER"})
 class AuditControllerTest {
 
     @Autowired

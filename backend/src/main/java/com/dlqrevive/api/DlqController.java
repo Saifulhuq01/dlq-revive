@@ -13,6 +13,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.http.MediaType;
@@ -68,22 +69,23 @@ public class DlqController {
             @RequestParam(defaultValue = "0") @Min(0) int partition,
             @RequestParam(defaultValue = "0") @Min(0) long fromOffset,
             // Values above 100 are capped by DLQReader, not rejected.
-            @RequestParam(defaultValue = "10") @Min(1) int limit) {
+            @RequestParam(defaultValue = "10") @Min(1) int limit,
+            Authentication auth) {
 
         log.info("REST request to read messages from topic: {}, partition: {}, fromOffset: {}, limit: {}",
                 topic, partition, fromOffset, limit);
 
-        // TODO: Replace "api-user" with actual authenticated user identity once Spring
-        // Security is added
         KafkaCluster kafkaCluster = clusters.get(cluster);
-        auditLogger.logBrowse(topic, partition, fromOffset, "api-user");
+        auditLogger.logBrowse(auth.getName(), cluster, topic, partition, fromOffset);
 
         return dlqReader.readMessages(kafkaCluster, topic, partition, fromOffset, limit);
     }
 
     @PostMapping("/transform/preview")
-    public TransformPreviewResponse previewTransform(@RequestBody TransformPreviewRequest request) {
+    public TransformPreviewResponse previewTransform(@RequestBody TransformPreviewRequest request,
+                                                     Authentication auth) {
         log.info("REST request to preview transformation");
+        auditLogger.logPreview(auth.getName(), request.expression());
 
         try {
             String output = jsonataEngine.transform(request.sampleMessage(), request.expression());
@@ -95,17 +97,17 @@ public class DlqController {
     }
 
     @PostMapping("/redrive")
-    public RedriveSummary executeRedrive(@Valid @RequestBody RedriveRequest request) {
+    public RedriveSummary executeRedrive(@Valid @RequestBody RedriveRequest request, Authentication auth) {
         log.info("REST request to redrive {} messages to topic: {}",
                 request.getMessages().size(), request.getTargetTopic());
-        return redriveEngine.executeRedrive(request);
+        return redriveEngine.executeRedrive(request, auth.getName());
     }
 
     @PostMapping(value = "/redrive/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter executeRedriveStream(@Valid @RequestBody RedriveRequest request) {
+    public SseEmitter executeRedriveStream(@Valid @RequestBody RedriveRequest request, Authentication auth) {
         log.info("REST request to stream redrive {} messages to topic: {}",
                 request.getMessages().size(), request.getTargetTopic());
-        return redriveEngine.executeRedriveStream(request);
+        return redriveEngine.executeRedriveStream(request, auth.getName());
     }
 
     public record ClusterInfo(String name, String bootstrapServers) {

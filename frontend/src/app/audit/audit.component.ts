@@ -1,5 +1,5 @@
-import { Component, inject, OnInit, ChangeDetectorRef } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, inject, OnInit, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
@@ -10,13 +10,13 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 
-import { DlqApiService, AuditEntry } from '../services/dlq-api.service';
+import { DlqApiService, AuditEntry, apiErrorMessage } from '../services/dlq-api.service';
 
 @Component({
   selector: 'app-audit',
   standalone: true,
   imports: [
-    CommonModule,
+    DatePipe,
     FormsModule,
     MatCardModule,
     MatButtonModule,
@@ -32,45 +32,49 @@ import { DlqApiService, AuditEntry } from '../services/dlq-api.service';
 })
 export class AuditComponent implements OnInit {
   private dlqApi = inject(DlqApiService);
-  private cdr = inject(ChangeDetectorRef);
 
-  displayedColumns = ['id', 'action', 'topic', 'messageCount', 'user', 'timestamp', 'sessionId'];
-  auditEntries: AuditEntry[] = [];
-  isLoading = false;
+  readonly actions = ['BROWSE', 'PREVIEW', 'REDRIVE', 'TEMPLATE_SAVE', 'TEMPLATE_DELETE'];
+  readonly displayedColumns = ['timestamp', 'user', 'action', 'where', 'outcome', 'detail'];
 
-  filterTopic: string = '';
-  filterAction: string = '';
+  readonly entries = signal<AuditEntry[]>([]);
+  readonly loading = signal(false);
+  readonly error = signal<string | null>(null);
+
+  readonly filterTopic = signal('');
+  readonly filterAction = signal('');
+  readonly filterUser = signal('');
 
   ngOnInit() {
-    this.loadAuditTrail();
+    this.load();
   }
 
-  loadAuditTrail() {
-    this.isLoading = true;
-    const topic = this.filterTopic.trim() || undefined;
-    const action = this.filterAction || undefined;
-
-    this.dlqApi.getAuditTrail(topic, action).subscribe({
-      next: (data) => {
-        this.auditEntries = data;
-        this.isLoading = false;
-        this.cdr.detectChanges();
+  load() {
+    this.loading.set(true);
+    this.error.set(null);
+    this.dlqApi.getAuditTrail({
+      topic: this.filterTopic().trim() || undefined,
+      action: this.filterAction() || undefined,
+      user: this.filterUser().trim() || undefined,
+    }).subscribe({
+      next: data => {
+        this.entries.set(data);
+        this.loading.set(false);
       },
-      error: (err) => {
-        console.error('Failed to load audit trail', err);
-        this.isLoading = false;
-        this.cdr.detectChanges();
+      error: err => {
+        this.error.set(apiErrorMessage(err, 'Failed to load the audit trail'));
+        this.loading.set(false);
       }
     });
   }
 
-  applyFilter() {
-    this.loadAuditTrail();
+  clearFilters() {
+    this.filterTopic.set('');
+    this.filterAction.set('');
+    this.filterUser.set('');
+    this.load();
   }
 
-  clearFilters() {
-    this.filterTopic = '';
-    this.filterAction = '';
-    this.loadAuditTrail();
+  hasOutcome(e: AuditEntry): boolean {
+    return e.produced !== null || e.skipped !== null || e.failed !== null;
   }
 }
