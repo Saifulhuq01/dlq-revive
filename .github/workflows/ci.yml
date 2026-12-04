@@ -45,3 +45,16 @@ jobs:
       - uses: actions/checkout@v4
       # Builds exactly what the README Quick Start runs, from a clean checkout.
       - run: docker compose build
+
+  # Branch protection on main requires a check named "Build & Test". This job keeps that
+  # name and passes only if both the backend and the frontend jobs passed. ("always()" so
+  # that a failed job makes this fail instead of being skipped, which would count as passing.)
+  build-and-test:
+    name: Build & Test
+    needs: [ backend, frontend ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "backend: ${{ needs.backend.result }}, frontend: ${{ needs.frontend.result }}"
+          test "${{ needs.backend.result }}" = success && test "${{ needs.frontend.result }}" = success
