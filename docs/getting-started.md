@@ -61,7 +61,9 @@ cd backend
 The database schema is created and upgraded automatically on startup (Flyway migrations in
 `backend/src/main/resources/db/migration`).
 
-API is now available at `http://localhost:8080`
+API is now available at `http://localhost:8080`. Outside Docker Compose the `admin` password
+is generated at startup and printed in the log (look for `Generated one for this run`), unless you set
+`DLQ_REVIVE_ADMIN_PASSWORD` first.
 
 > **Important:** Always run Maven from the `backend/` directory. There is no root-level `pom.xml`.
 
