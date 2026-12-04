@@ -30,6 +30,9 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       # A typo in a redrive target topic must not silently create a new topic.
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # The image's default is /tmp/kafka-logs, which is not on the volume: without this,
+      # every "docker compose down" would delete all topics and messages.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
       - kafka-data:/var/lib/kafka/data
     networks:
