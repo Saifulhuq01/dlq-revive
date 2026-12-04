@@ -230,3 +230,17 @@
   font-size: 13px;
   opacity: 0.8;
 }
+
+.sample-select {
+  min-width: 320px;
+  margin-top: 8px;
+}
+
+.by {
+  color: var(--mat-sys-on-surface-variant);
+  font-size: 0.85em;
+}
+
+.redrive-progress mat-progress-bar {
+  margin: 8px 0;
+}

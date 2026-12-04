@@ -67,6 +67,30 @@ public class JsonataEngine {
     }
 
     /**
+     * Evaluates a JSONata predicate (e.g. {@code error.code = "SCHEMA_MISMATCH"}) with JSONata's
+     * {@code $boolean} truthiness. A message that is not JSON never matches.
+     *
+     * @throws TransformationException if the predicate is invalid or exceeds the evaluation limits
+     */
+    public boolean matches(String jsonInput, String predicate) {
+        JsonNode input;
+        try {
+            input = objectMapper.readTree(jsonInput);
+        } catch (Exception e) {
+            return false;
+        }
+        try {
+            JsonNode result = Expressions.parse("$boolean((\n" + predicate + "\n))")
+                    .evaluate(input, TIMEOUT_MS, MAX_DEPTH);
+            return result != null && result.asBoolean(false);
+        } catch (StackOverflowError e) {
+            throw new TransformationException("Filter recursed too deeply (max depth " + MAX_DEPTH + ")");
+        } catch (Exception e) {
+            throw new TransformationException("Filter failed: " + e.getMessage(), e);
+        }
+    }
+
+    /**
      * Validates a JSONata expression without executing it against data.
      *
      * @param expression The JSONata expression to validate

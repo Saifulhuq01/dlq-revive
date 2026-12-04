@@ -96,14 +96,30 @@ see [configuration.md](configuration.md). See `.env.example` for the Compose var
 | GET | `/dlq/{topic}/partitions?cluster=local` | Partitions with beginning/end offsets and message counts |
 | GET | `/dlq/{topic}/messages?cluster=local&partition=0&fromOffset=0&limit=50` | One page of messages (max 100). Returns `messages`, `nextOffset` and `hasMore` — pass `nextOffset` as the next `fromOffset` |
 | POST | `/dlq/transform/preview` | Preview JSONata transformation |
-| POST | `/dlq/redrive` | Redrive messages by coordinates: `{"cluster", "targetTopic", "expression", "messages": [{"topic","partition","offset"}], ...}` (max 100 msgs free) |
+| GET | `/dlq/me` | The signed-in user and their roles |
+| POST | `/dlq/redrive` | Redrive messages by coordinates: `{"cluster", "targetTopic", "expression", "messages": [{"topic","partition","offset"}]}` (up to `max-messages-per-request`, default 1000) |
 | POST | `/dlq/redrive/stream` | Same, with progress as Server-Sent Events |
-| GET | `/dlq/audit` | View audit trail |
+| POST | `/dlq/jobs` | Start a background redrive job over partitions / an offset range, optionally filtered and as a dry run (202) |
+| GET | `/dlq/jobs`, `/dlq/jobs/{id}` | Job list / one job with progress, first failures and dry-run samples |
+| POST | `/dlq/jobs/{id}/cancel`, `/dlq/jobs/{id}/retry` | Cancel a running job; run a finished one again (already-redriven messages are skipped) |
+| GET | `/dlq/audit?topic=&action=&user=&limit=` | Audit trail |
 | GET | `/dlq/templates` | List saved templates |
 | POST | `/dlq/templates` | Save a transform template |
+| DELETE | `/dlq/templates/{id}` | Delete a template (its author or an admin) |
 
-`cluster` defaults to `local` on GET requests. Errors are RFC 7807 `application/problem+json`
-with the human-readable message in `detail`.
+`cluster` defaults to `local` on GET requests. Every call needs HTTP Basic credentials
+(see [configuration.md](configuration.md#users-and-roles)). Errors are RFC 7807
+`application/problem+json` with the human-readable message in `detail`.
+
+### Example: redrive a whole partition, dry run first
+
+```bash
+curl -u admin:admin -H 'Content-Type: application/json' localhost:8080/dlq/jobs -d '{
+  "cluster": "local", "sourceTopic": "payments.dlq", "partitions": [0],
+  "targetTopic": "payments.retry", "filter": "status = '\''FAILED'\''",
+  "expression": "$merge([$, {\"retried\": true}])", "dryRun": true }'
+# poll GET /dlq/jobs/{id}; when happy, POST the same body with "dryRun": false
+```
 
 ## Example: JSONata Transformation
 

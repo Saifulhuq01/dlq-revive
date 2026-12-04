@@ -14,7 +14,8 @@ const STORAGE_KEY = 'dlq-revive.connection';
 })
 export class ConnectionService {
   private currentConnection = signal<ConnectionConfig | null>(ConnectionService.restore());
-  private currentMessage = signal<DlqMessage | null>(null);
+  /** Messages picked in Browse for transform + redrive (same topic, any partitions). */
+  readonly selectedMessages = signal<DlqMessage[]>([]);
 
   connect(config: ConnectionConfig | null) {
     this.currentConnection.set(config);
@@ -33,12 +34,8 @@ export class ConnectionService {
     return this.currentConnection();
   }
 
-  setSelectedMessage(msg: DlqMessage | null) {
-    this.currentMessage.set(msg);
-  }
-
-  getSelectedMessage() {
-    return this.currentMessage();
+  setSelectedMessages(messages: DlqMessage[]) {
+    this.selectedMessages.set([...messages]);
   }
 
   /** Survive a page reload within the tab, so deep links like /browse keep working. */

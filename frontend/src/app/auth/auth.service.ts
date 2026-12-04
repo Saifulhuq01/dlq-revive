@@ -21,6 +21,7 @@ export class AuthService {
   private readonly credentials = signal<string | null>(null);
   readonly user = signal<CurrentUser | null>(null);
   readonly canRedrive = computed(() => this.user()?.roles.includes('OPERATOR') ?? false);
+  readonly isAdmin = computed(() => this.user()?.roles.includes('ADMIN') ?? false);
 
   constructor() {
     try {

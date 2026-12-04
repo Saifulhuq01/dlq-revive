@@ -34,9 +34,10 @@ export class App {
   }
 
   navItems = [
-    { label: 'Connect', icon: 'electrical_plug', route: '/connect' },
+    { label: 'Connect', icon: 'cable', route: '/connect' },
     { label: 'Browse', icon: 'table_rows', route: '/browse' },
     { label: 'Transform', icon: 'transform', route: '/transform' },
+    { label: 'Jobs', icon: 'playlist_play', route: '/jobs' },
     { label: 'Audit', icon: 'history', route: '/audit' },
   ];
 }

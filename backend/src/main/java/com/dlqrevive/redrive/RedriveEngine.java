@@ -3,6 +3,7 @@ package com.dlqrevive.redrive;
 import com.dlqrevive.audit.AuditLogger;
 import com.dlqrevive.cluster.ClusterRegistry;
 import com.dlqrevive.cluster.KafkaCluster;
+import com.dlqrevive.config.LimitsProperties;
 import com.dlqrevive.connector.KafkaConnector;
 import com.dlqrevive.connector.KafkaErrors;
 import com.dlqrevive.transform.JsonataEngine;
@@ -40,13 +41,13 @@ import java.util.stream.Collectors;
  * batch: each claim is committed immediately, so a crash mid-batch never "forgets" messages
  * that were already produced. See {@link IdempotencyGuard} for the delivery semantics.
  *
- * <p>FREE TIER: max 100 messages per redrive request. Enforced here, not in the controller.
+ * <p>A request may hold at most {@code dlq-revive.limits.max-messages-per-request} messages
+ * (default 1000); bigger redrives run as background jobs ({@link RedriveJobService}).
  */
 @Service
 public class RedriveEngine {
 
     private static final Logger log = LoggerFactory.getLogger(RedriveEngine.class);
-    private static final int FREE_TIER_MAX_MESSAGES = 100;
     private static final int MAX_REPORTED_ERRORS = 20;
 
     /** Header on every redriven record: "{sourceTopic}/{partition}/{offset}". Use it to de-duplicate downstream. */
@@ -74,23 +75,27 @@ public class RedriveEngine {
     private final AuditLogger auditLogger;
     private final SourceReader sourceReader;
     private final ClusterRegistry clusters;
+    private final LimitsProperties limits;
     private final Function<KafkaCluster, Producer<byte[], byte[]>> producerFactory;
 
     @Autowired
     public RedriveEngine(IdempotencyGuard idempotencyGuard, JsonataEngine jsonataEngine, AuditLogger auditLogger,
-                         SourceReader sourceReader, ClusterRegistry clusters, KafkaConnector kafkaConnector) {
-        this(idempotencyGuard, jsonataEngine, auditLogger, sourceReader, clusters, kafkaConnector::createProducer);
+                         SourceReader sourceReader, ClusterRegistry clusters, LimitsProperties limits,
+                         KafkaConnector kafkaConnector) {
+        this(idempotencyGuard, jsonataEngine, auditLogger, sourceReader, clusters, limits,
+                kafkaConnector::createProducer);
     }
 
     /** Visible for tests: lets a test supply a mock producer. */
     RedriveEngine(IdempotencyGuard idempotencyGuard, JsonataEngine jsonataEngine, AuditLogger auditLogger,
-                  SourceReader sourceReader, ClusterRegistry clusters,
+                  SourceReader sourceReader, ClusterRegistry clusters, LimitsProperties limits,
                   Function<KafkaCluster, Producer<byte[], byte[]>> producerFactory) {
         this.idempotencyGuard = idempotencyGuard;
         this.jsonataEngine = jsonataEngine;
         this.auditLogger = auditLogger;
         this.sourceReader = sourceReader;
         this.clusters = clusters;
+        this.limits = limits;
         this.producerFactory = producerFactory;
     }
 
@@ -102,7 +107,7 @@ public class RedriveEngine {
      * @return summary of the redrive operation
      */
     public RedriveSummary executeRedrive(RedriveRequest request, String user) {
-        enforceFreeTier(request);
+        enforceLimit(request);
         KafkaCluster cluster = clusters.get(request.getCluster());
         ensureSessionId(request);
         Tally tally = new Tally();
@@ -123,7 +128,7 @@ public class RedriveEngine {
     }
 
     public SseEmitter executeRedriveStream(RedriveRequest request, String user) {
-        enforceFreeTier(request);
+        enforceLimit(request);
         KafkaCluster cluster = clusters.get(request.getCluster());
         ensureSessionId(request);
 
@@ -310,11 +315,13 @@ public class RedriveEngine {
                 tally.produced, tally.skipped, tally.failed, request.getSessionId(), detail.toString());
     }
 
-    private void enforceFreeTier(RedriveRequest request) {
-        if (request.getMessages().size() > FREE_TIER_MAX_MESSAGES) {
-            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
-                    "Free tier limit: max " + FREE_TIER_MAX_MESSAGES + " messages per redrive session. " +
-                    "Upgrade to Team tier for unlimited bulk redrive. → https://dlqrevive.com/pricing");
+    private void enforceLimit(RedriveRequest request) {
+        int max = limits.getMaxMessagesPerRequest();
+        if (max > 0 && request.getMessages().size() > max) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    request.getMessages().size() + " messages in one request; the limit is " + max +
+                    " (dlq-revive.limits.max-messages-per-request). Use a redrive job (POST /dlq/jobs) " +
+                    "for a whole partition or offset range.");
         }
     }
 
