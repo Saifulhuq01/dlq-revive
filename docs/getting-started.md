@@ -78,28 +78,32 @@ Dashboard is now available at `http://localhost:4200`
 ## Environment Configuration
 
 When running the backend **locally** (outside Docker), the defaults work out of the box:
-- `KAFKA_BOOTSTRAP_SERVERS` defaults to `localhost:9092`
+- `KAFKA_BOOTSTRAP_SERVERS` defaults to `localhost:9092` (the `local` cluster)
 - `DB_URL` defaults to `jdbc:postgresql://localhost:5432/dlqrevive`
 
-When running the backend **inside Docker**, override with:
-```bash
-KAFKA_BOOTSTRAP_SERVERS=kafka:29092
-DB_URL=jdbc:postgresql://postgres:5432/dlqrevive
-```
+`ng serve` proxies `/dlq` to `http://localhost:8080` (`frontend/proxy.conf.json`), and in
+Docker nginx proxies it to the backend, so no CORS setup is needed.
 
-See `.env.example` for all available environment variables.
+To connect to other clusters — including SASL/SSL ones like MSK, Confluent Cloud or Aiven —
+see [configuration.md](configuration.md). See `.env.example` for the Compose variables.
 
 ## API Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/dlq/{topic}/partitions?bootstrapServers=...` | List partitions with beginning/end offsets and message counts |
-| GET | `/dlq/{topic}/messages?bootstrapServers=...&partition=0&fromOffset=0&limit=50` | One page of messages (max 100). Returns `messages`, `nextOffset` and `hasMore` — pass `nextOffset` as the next `fromOffset` |
+| GET | `/dlq/clusters` | Configured clusters (name + bootstrap servers) |
+| GET | `/dlq/clusters/{cluster}/topics` | Topics on a cluster — also the connection test |
+| GET | `/dlq/{topic}/partitions?cluster=local` | Partitions with beginning/end offsets and message counts |
+| GET | `/dlq/{topic}/messages?cluster=local&partition=0&fromOffset=0&limit=50` | One page of messages (max 100). Returns `messages`, `nextOffset` and `hasMore` — pass `nextOffset` as the next `fromOffset` |
 | POST | `/dlq/transform/preview` | Preview JSONata transformation |
-| POST | `/dlq/redrive` | Execute redrive (max 100 msgs free) |
+| POST | `/dlq/redrive` | Redrive messages by coordinates: `{"cluster", "targetTopic", "expression", "messages": [{"topic","partition","offset"}], ...}` (max 100 msgs free) |
+| POST | `/dlq/redrive/stream` | Same, with progress as Server-Sent Events |
 | GET | `/dlq/audit` | View audit trail |
 | GET | `/dlq/templates` | List saved templates |
 | POST | `/dlq/templates` | Save a transform template |
+
+`cluster` defaults to `local` on GET requests. Errors are RFC 7807 `application/problem+json`
+with the human-readable message in `detail`.
 
 ## Example: JSONata Transformation
 

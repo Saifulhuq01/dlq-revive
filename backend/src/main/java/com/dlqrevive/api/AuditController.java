@@ -8,7 +8,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/dlq/audit")
-@CrossOrigin(origins = "http://localhost:4200")
 public class AuditController {
 
     private final JdbcTemplate jdbcTemplate;

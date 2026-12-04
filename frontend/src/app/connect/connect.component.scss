@@ -29,5 +29,28 @@
     padding: 0 16px 16px;
     display: flex;
     justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+
+    &.ok mat-icon {
+      color: #2e7d32;
+    }
+  }
+
+  .error-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 4px;
+    background: #fdecea;
+    color: #b71c1c;
+    font-size: 14px;
   }
 }

@@ -1,5 +1,7 @@
 package com.dlqrevive.redrive;
 
+import com.dlqrevive.cluster.KafkaCluster;
+
 import java.util.Collection;
 import java.util.Map;
 import java.util.Set;
@@ -8,8 +10,8 @@ import java.util.Set;
 public interface SourceReader {
 
     /** Topic name → topic ID for each topic that exists. Missing topics are absent from the map. */
-    Map<String, String> topicIds(String bootstrapServers, Set<String> topics);
+    Map<String, String> topicIds(KafkaCluster cluster, Set<String> topics);
 
     /** Coordinates → record for each message that still exists. Missing ones are absent from the map. */
-    Map<RedriveMessage, SourceRecord> fetch(String bootstrapServers, Collection<RedriveMessage> messages);
+    Map<RedriveMessage, SourceRecord> fetch(KafkaCluster cluster, Collection<RedriveMessage> messages);
 }

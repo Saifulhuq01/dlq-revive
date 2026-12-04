@@ -1,15 +1,15 @@
 package com.dlqrevive.redrive;
 
 import com.dlqrevive.audit.AuditLogger;
+import com.dlqrevive.cluster.ClusterRegistry;
+import com.dlqrevive.cluster.KafkaCluster;
+import com.dlqrevive.connector.KafkaConnector;
 import com.dlqrevive.connector.KafkaErrors;
 import com.dlqrevive.transform.JsonataEngine;
-import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.Producer;
-import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.internals.RecordHeader;
-import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,21 +73,24 @@ public class RedriveEngine {
     private final JsonataEngine jsonataEngine;
     private final AuditLogger auditLogger;
     private final SourceReader sourceReader;
-    private final Function<String, Producer<byte[], byte[]>> producerFactory;
+    private final ClusterRegistry clusters;
+    private final Function<KafkaCluster, Producer<byte[], byte[]>> producerFactory;
 
     @Autowired
-    public RedriveEngine(IdempotencyGuard idempotencyGuard, JsonataEngine jsonataEngine,
-                         AuditLogger auditLogger, SourceReader sourceReader) {
-        this(idempotencyGuard, jsonataEngine, auditLogger, sourceReader, RedriveEngine::createProducer);
+    public RedriveEngine(IdempotencyGuard idempotencyGuard, JsonataEngine jsonataEngine, AuditLogger auditLogger,
+                         SourceReader sourceReader, ClusterRegistry clusters, KafkaConnector kafkaConnector) {
+        this(idempotencyGuard, jsonataEngine, auditLogger, sourceReader, clusters, kafkaConnector::createProducer);
     }
 
     /** Visible for tests: lets a test supply a mock producer. */
     RedriveEngine(IdempotencyGuard idempotencyGuard, JsonataEngine jsonataEngine, AuditLogger auditLogger,
-                  SourceReader sourceReader, Function<String, Producer<byte[], byte[]>> producerFactory) {
+                  SourceReader sourceReader, ClusterRegistry clusters,
+                  Function<KafkaCluster, Producer<byte[], byte[]>> producerFactory) {
         this.idempotencyGuard = idempotencyGuard;
         this.jsonataEngine = jsonataEngine;
         this.auditLogger = auditLogger;
         this.sourceReader = sourceReader;
+        this.clusters = clusters;
         this.producerFactory = producerFactory;
     }
 
@@ -99,11 +102,12 @@ public class RedriveEngine {
      */
     public RedriveSummary executeRedrive(RedriveRequest request) {
         enforceFreeTier(request);
+        KafkaCluster cluster = clusters.get(request.getCluster());
         Tally tally = new Tally();
-        try (Producer<byte[], byte[]> producer = producerFactory.apply(request.getBootstrapServers())) {
-            runBatch(producer, request, request.getMessages(), tally::add, () -> true);
+        try (Producer<byte[], byte[]> producer = producerFactory.apply(cluster)) {
+            runBatch(producer, cluster, request, request.getMessages(), tally::add, () -> true);
         } catch (RuntimeException e) {
-            throw KafkaErrors.translate(e, request.getBootstrapServers());
+            throw KafkaErrors.translate(e, cluster);
         } finally {
             auditLogger.logRedrive(request.getTargetTopic(), tally.produced, tally.skipped, tally.failed,
                     request.getUser(), request.getSessionId());
@@ -116,6 +120,7 @@ public class RedriveEngine {
 
     public SseEmitter executeRedriveStream(RedriveRequest request) {
         enforceFreeTier(request);
+        KafkaCluster cluster = clusters.get(request.getCluster());
 
         SseEmitter emitter = new SseEmitter(Long.MAX_VALUE);
         AtomicBoolean isRunning = new AtomicBoolean(true);
@@ -127,8 +132,8 @@ public class RedriveEngine {
         new Thread(() -> {
             Tally tally = new Tally();
             String fatal = null;
-            try (Producer<byte[], byte[]> producer = producerFactory.apply(request.getBootstrapServers())) {
-                runBatch(producer, request, request.getMessages(), (msg, result) -> {
+            try (Producer<byte[], byte[]> producer = producerFactory.apply(cluster)) {
+                runBatch(producer, cluster, request, request.getMessages(), (msg, result) -> {
                     tally.add(msg, result);
                     try {
                         emitter.send(SseEmitter.event().name("progress").data(new RedriveProgressEvent(
@@ -139,7 +144,7 @@ public class RedriveEngine {
                     }
                 }, isRunning::get);
             } catch (RuntimeException e) {
-                fatal = KafkaErrors.translate(e, request.getBootstrapServers()).getReason();
+                fatal = KafkaErrors.translate(e, cluster).getReason();
                 log.warn("Redrive stream aborted: {}", fatal);
             } finally {
                 auditLogger.logRedrive(request.getTargetTopic(), tally.produced, tally.skipped, tally.failed,
@@ -166,18 +171,18 @@ public class RedriveEngine {
      * {@code keepGoing} turns false. A missing target topic (404) and Kafka connectivity errors
      * propagate to the caller before anything is produced.
      */
-    void runBatch(Producer<byte[], byte[]> producer, RedriveRequest request, List<RedriveMessage> messages,
-                  BiConsumer<RedriveMessage, Result> onResult, BooleanSupplier keepGoing) {
-        String bootstrap = request.getBootstrapServers();
+    void runBatch(Producer<byte[], byte[]> producer, KafkaCluster cluster, RedriveRequest request,
+                  List<RedriveMessage> messages, BiConsumer<RedriveMessage, Result> onResult,
+                  BooleanSupplier keepGoing) {
         Set<String> topics = messages.stream().map(RedriveMessage::getTopic).collect(Collectors.toCollection(HashSet::new));
         topics.add(request.getTargetTopic());
-        Map<String, String> topicIds = sourceReader.topicIds(bootstrap, topics);
+        Map<String, String> topicIds = sourceReader.topicIds(cluster, topics);
         if (!topicIds.containsKey(request.getTargetTopic())) {
             // Never let a typo create a topic (brokers with auto.create.topics.enable would).
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Target topic '" + request.getTargetTopic()
                     + "' does not exist. Create it first; DLQ Revive never creates topics.");
         }
-        Map<RedriveMessage, SourceRecord> records = sourceReader.fetch(bootstrap,
+        Map<RedriveMessage, SourceRecord> records = sourceReader.fetch(cluster,
                 messages.stream().filter(m -> topicIds.containsKey(m.getTopic())).toList());
 
         for (RedriveMessage msg : messages) {
@@ -286,20 +291,6 @@ public class RedriveEngine {
                     "Free tier limit: max " + FREE_TIER_MAX_MESSAGES + " messages per redrive session. " +
                     "Upgrade to Team tier for unlimited bulk redrive. → https://dlqrevive.com/pricing");
         }
-    }
-
-    private static Producer<byte[], byte[]> createProducer(String bootstrapServers) {
-        Properties props = new Properties();
-        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
-        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
-        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
-        props.put(ProducerConfig.ACKS_CONFIG, "all"); // Strongest durability
-        props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true");
-        // Bounded failure time so an unreachable cluster fails fast instead of hanging the request.
-        props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, "10000");
-        props.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "15000");
-        props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "30000");
-        return new KafkaProducer<>(props);
     }
 
     /** Running counts plus the first few failure reasons. */

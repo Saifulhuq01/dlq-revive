@@ -1,0 +1,113 @@
+# Configuration
+
+## Kafka clusters
+
+DLQ Revive only talks to Kafka clusters configured on the server. The UI and API select a
+cluster **by name**; a client can never send a broker address, so the backend cannot be
+used to make connections to arbitrary hosts.
+
+Out of the box there is one cluster, `local`, whose address comes from
+`KAFKA_BOOTSTRAP_SERVERS` (default `localhost:9092`; `kafka:29092` in Docker Compose).
+
+### Adding clusters (YAML)
+
+Create a file, e.g. `clusters.yml`:
+
+```yaml
+dlq-revive:
+  clusters:
+    local:
+      bootstrap-servers: kafka:29092
+
+    prod-eu:
+      bootstrap-servers: b-1.prod:9096,b-2.prod:9096
+      properties:                      # any Kafka client property
+        "[security.protocol]": SASL_SSL
+        "[sasl.mechanism]": SCRAM-SHA-512
+        "[sasl.jaas.config]": >-
+          org.apache.kafka.common.security.scram.ScramLoginModule required
+          username="dlq-revive" password="${PROD_EU_KAFKA_PASSWORD}";
+
+    confluent-cloud:
+      bootstrap-servers: pkc-xxxxx.eu-west-1.aws.confluent.cloud:9092
+      properties:
+        "[security.protocol]": SASL_SSL
+        "[sasl.mechanism]": PLAIN
+        "[sasl.jaas.config]": >-
+          org.apache.kafka.common.security.plain.PlainLoginModule required
+          username="${CC_API_KEY}" password="${CC_API_SECRET}";
+
+    mtls:
+      bootstrap-servers: kafka.internal:9093
+      properties:
+        "[security.protocol]": SSL
+        "[ssl.truststore.location]": /certs/truststore.jks
+        "[ssl.truststore.password]": ${TRUSTSTORE_PASSWORD}
+        "[ssl.keystore.location]": /certs/keystore.jks
+        "[ssl.keystore.password]": ${KEYSTORE_PASSWORD}
+```
+
+Keys containing dots must be wrapped in `"[...]"` so Spring keeps them as one key.
+`${...}` placeholders are resolved from environment variables, so secrets never have to be
+in the file.
+
+Point the backend at it, for example in `docker-compose.yml`:
+
+```yaml
+  backend:
+    environment:
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/config/clusters.yml
+      PROD_EU_KAFKA_PASSWORD: ${PROD_EU_KAFKA_PASSWORD}
+    volumes:
+      - ./clusters.yml:/config/clusters.yml:ro
+      - ./certs:/certs:ro
+```
+
+### Adding clusters (environment variables only)
+
+Spring Boot drops dashes in environment variable names, so the form is
+`DLQREVIVE_CLUSTERS_<NAME>_BOOTSTRAPSERVERS` and
+`DLQREVIVE_CLUSTERS_<NAME>_PROPERTIES_<PROPERTY_WITH_UNDERSCORES>`:
+
+```bash
+DLQREVIVE_CLUSTERS_SECURE_BOOTSTRAPSERVERS=kafka-sasl:9094
+DLQREVIVE_CLUSTERS_SECURE_PROPERTIES_SECURITY_PROTOCOL=SASL_PLAINTEXT
+DLQREVIVE_CLUSTERS_SECURE_PROPERTIES_SASL_MECHANISM=PLAIN
+DLQREVIVE_CLUSTERS_SECURE_PROPERTIES_SASL_JAAS_CONFIG='org.apache.kafka.common.security.plain.PlainLoginModule required username="dlq" password="...";'
+```
+
+Cluster names become lowercase this way (`SECURE` → `secure`).
+
+### What DLQ Revive enforces regardless of your properties
+
+Your properties are applied first; these are always set on top, because DLQ Revive's
+safety depends on them:
+
+| Client | Enforced |
+|---|---|
+| Consumers (browse, redrive re-read) | no `group.id` (assign()+seek() only), `enable.auto.commit=false`, `allow.auto.create.topics=false`, `max.poll.records=100` |
+| Producer (redrive) | byte-array serializers, `acks=all`, `enable.idempotence=true`, bounded `max.block.ms` / `request.timeout.ms` / `delivery.timeout.ms`, no `transactional.id` |
+
+### Kafka permissions (ACLs)
+
+For browsing: `Describe` and `Read` on the DLQ topics. For redrive: additionally `Write`
+on the target topics and `IdempotentWrite` on the cluster. No consumer-group permissions are
+needed — DLQ Revive never joins a group or commits offsets.
+
+### Checking a cluster
+
+`GET /dlq/clusters` lists names and bootstrap addresses (never properties).
+`GET /dlq/clusters/{name}/topics` lists topics; it is what the Connect page uses to test
+a connection, and returns a 502/504 problem with the reason if the cluster is unreachable
+or rejects the credentials.
+
+## Database
+
+| Variable | Default |
+|---|---|
+| `DB_URL` | `jdbc:postgresql://localhost:5432/dlqrevive` |
+| `DB_USERNAME` | `dlqrevive` |
+| `DB_PASSWORD` | `dlqrevive` |
+
+The schema is created and upgraded automatically on startup by Flyway
+(`backend/src/main/resources/db/migration`).

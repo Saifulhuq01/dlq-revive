@@ -15,8 +15,9 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class RedriveRequest {
-    @NotBlank(message = "Bootstrap servers are required")
-    private String bootstrapServers;
+    /** Name of a configured cluster (see GET /dlq/clusters). Source and target are on this cluster. */
+    @NotBlank(message = "Cluster is required")
+    private String cluster;
 
     @NotBlank(message = "Target topic is required")
     private String targetTopic;

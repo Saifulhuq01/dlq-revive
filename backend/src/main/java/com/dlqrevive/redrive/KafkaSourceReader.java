@@ -1,5 +1,6 @@
 package com.dlqrevive.redrive;
 
+import com.dlqrevive.cluster.KafkaCluster;
 import com.dlqrevive.connector.KafkaConnector;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.TopicDescription;
@@ -36,9 +37,9 @@ public class KafkaSourceReader implements SourceReader {
     }
 
     @Override
-    public Map<String, String> topicIds(String bootstrapServers, Set<String> topics) {
+    public Map<String, String> topicIds(KafkaCluster cluster, Set<String> topics) {
         Map<String, String> ids = new HashMap<>();
-        try (Admin admin = kafkaConnector.createAdmin(bootstrapServers)) {
+        try (Admin admin = kafkaConnector.createAdmin(cluster)) {
             for (String topic : topics) {
                 try {
                     TopicDescription description = admin.describeTopics(List.of(topic))
@@ -56,20 +57,20 @@ public class KafkaSourceReader implements SourceReader {
             throw new IllegalStateException("Interrupted while describing topics", e);
         } catch (java.util.concurrent.TimeoutException e) {
             throw new org.apache.kafka.common.errors.TimeoutException(
-                    "Timed out reaching Kafka at '" + bootstrapServers + "'", e);
+                    "Timed out reaching cluster " + cluster, e);
         }
         return ids;
     }
 
     @Override
-    public Map<RedriveMessage, SourceRecord> fetch(String bootstrapServers, Collection<RedriveMessage> messages) {
+    public Map<RedriveMessage, SourceRecord> fetch(KafkaCluster cluster, Collection<RedriveMessage> messages) {
         Map<RedriveMessage, SourceRecord> found = new HashMap<>();
         Map<TopicPartition, TreeSet<Long>> wanted = messages.stream().collect(Collectors.groupingBy(
                 m -> new TopicPartition(m.getTopic(), m.getPartition()),
                 Collectors.mapping(RedriveMessage::getOffset, Collectors.toCollection(TreeSet::new))));
 
         try (KafkaConsumer<byte[], byte[]> consumer =
-                     kafkaConnector.createRawReadOnlyConsumer(bootstrapServers, "redrive-" + UUID.randomUUID())) {
+                     kafkaConnector.createRawReadOnlyConsumer(cluster, "redrive-" + UUID.randomUUID())) {
             for (Map.Entry<TopicPartition, TreeSet<Long>> entry : wanted.entrySet()) {
                 TopicPartition tp = entry.getKey();
                 TreeSet<Long> offsets = entry.getValue();

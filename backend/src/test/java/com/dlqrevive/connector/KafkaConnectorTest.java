@@ -1,5 +1,6 @@
 package com.dlqrevive.connector;
 
+import com.dlqrevive.cluster.KafkaCluster;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -42,7 +43,7 @@ class KafkaConnectorTest {
         String brokers = embeddedKafka.getBrokersAsString();
 
         // When — create a read-only consumer and assign+seek to partition 0, offset 0
-        KafkaConsumer<String, String> consumer = connector.createReadOnlyConsumer(brokers, "test-client");
+        KafkaConsumer<String, String> consumer = connector.createReadOnlyConsumer(new KafkaCluster("test", brokers, null), "test-client");
         try {
             // Verify consumer was created
             assertNotNull(consumer, "Consumer should not be null");

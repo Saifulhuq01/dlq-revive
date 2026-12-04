@@ -1,5 +1,6 @@
 package com.dlqrevive.reader;
 
+import com.dlqrevive.cluster.KafkaCluster;
 import com.dlqrevive.connector.KafkaConnector;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
@@ -33,10 +34,12 @@ class DLQReaderTest {
 
     private DLQReader dlqReader;
     private String brokers;
+    private KafkaCluster cluster;
 
     @BeforeEach
     void setUp(EmbeddedKafkaBroker embeddedKafka) {
         brokers = embeddedKafka.getBrokersAsString();
+        cluster = new KafkaCluster("test", brokers, null);
         dlqReader = new DLQReader(new KafkaConnector());
     }
 
@@ -70,7 +73,7 @@ class DLQReaderTest {
         String topic = newTopic(1);
         publish(topic, 0, 5);
 
-        MessagePage page = dlqReader.readMessages(brokers, topic, 0, 0, 10);
+        MessagePage page = dlqReader.readMessages(cluster, topic, 0, 0, 10);
 
         assertThat(page.messages()).hasSize(5);
         for (int i = 0; i < 5; i++) {
@@ -90,9 +93,9 @@ class DLQReaderTest {
         String topic = newTopic(1);
         publish(topic, 0, 5);
 
-        MessagePage p1 = dlqReader.readMessages(brokers, topic, 0, 0, 2);
-        MessagePage p2 = dlqReader.readMessages(brokers, topic, 0, p1.nextOffset(), 2);
-        MessagePage p3 = dlqReader.readMessages(brokers, topic, 0, p2.nextOffset(), 2);
+        MessagePage p1 = dlqReader.readMessages(cluster, topic, 0, 0, 2);
+        MessagePage p2 = dlqReader.readMessages(cluster, topic, 0, p1.nextOffset(), 2);
+        MessagePage p3 = dlqReader.readMessages(cluster, topic, 0, p2.nextOffset(), 2);
 
         assertThat(p1.messages()).extracting(DLQMessage::getOffset).containsExactly(0L, 1L);
         assertThat(p1.hasMore()).isTrue();
@@ -109,7 +112,7 @@ class DLQReaderTest {
         String topic = newTopic(1);
         publish(topic, 0, 3);
 
-        MessagePage page = dlqReader.readMessages(brokers, topic, 0, 50, 10);
+        MessagePage page = dlqReader.readMessages(cluster, topic, 0, 50, 10);
 
         assertThat(page.messages()).isEmpty();
         assertThat(page.hasMore()).isFalse();
@@ -122,7 +125,7 @@ class DLQReaderTest {
         String topic = newTopic(1);
         publish(topic, 0, 120);
 
-        MessagePage page = dlqReader.readMessages(brokers, topic, 0, 0, 5000);
+        MessagePage page = dlqReader.readMessages(cluster, topic, 0, 0, 5000);
 
         assertThat(page.messages()).hasSize(100);
         assertThat(page.nextOffset()).isEqualTo(100);
@@ -143,7 +146,7 @@ class DLQReaderTest {
             producer.send(record).get();
         }
 
-        MessagePage page = dlqReader.readMessages(brokers, topic, 0, 0, 10);
+        MessagePage page = dlqReader.readMessages(cluster, topic, 0, 0, 10);
 
         assertThat(page.messages()).hasSize(1);
         assertThat(page.messages().get(0).getHeaders()).containsEntry("empty", null);
@@ -156,8 +159,8 @@ class DLQReaderTest {
         publish(topic, 0, 1);
         publish(topic, 2, 4);
 
-        List<PartitionSummary> partitions = dlqReader.listPartitions(brokers, topic);
-        MessagePage page = dlqReader.readMessages(brokers, topic, 2, 0, 10);
+        List<PartitionSummary> partitions = dlqReader.listPartitions(cluster, topic);
+        MessagePage page = dlqReader.readMessages(cluster, topic, 2, 0, 10);
 
         assertThat(partitions).extracting(PartitionSummary::partition).containsExactly(0, 1, 2);
         assertThat(partitions).extracting(PartitionSummary::messageCount).containsExactly(1L, 0L, 4L);
@@ -171,11 +174,11 @@ class DLQReaderTest {
         String topic = newTopic(1);
         String missing = "missing-" + UUID.randomUUID();
 
-        assertThatThrownBy(() -> dlqReader.readMessages(brokers, topic, 5, 0, 10))
+        assertThatThrownBy(() -> dlqReader.readMessages(cluster, topic, 5, 0, 10))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND))
                 .hasMessageContaining("has 1 partition");
-        assertThatThrownBy(() -> dlqReader.listPartitions(brokers, missing))
+        assertThatThrownBy(() -> dlqReader.listPartitions(cluster, missing))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("does not exist");
 
@@ -183,5 +186,26 @@ class DLQReaderTest {
                 Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, brokers))) {
             assertThat(admin.listTopics().names().get()).doesNotContain(missing);
         }
+    }
+
+    @Test
+    @DisplayName("listTopics returns the cluster's topics, sorted, without internal topics")
+    void listTopics() throws Exception {
+        String a = newTopic(1);
+        String b = newTopic(1);
+
+        List<String> topics = dlqReader.listTopics(cluster);
+
+        assertThat(topics).contains(a, b).isSorted().noneMatch(t -> t.startsWith("__"));
+    }
+
+    @Test
+    @DisplayName("an unreachable cluster fails fast with 504 instead of hanging")
+    void listTopics_unreachable_is504() {
+        KafkaCluster dead = new KafkaCluster("dead", "127.0.0.1:1", null);
+
+        assertThatThrownBy(() -> dlqReader.listTopics(dead))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT));
     }
 }

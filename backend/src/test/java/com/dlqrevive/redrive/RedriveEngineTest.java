@@ -1,6 +1,8 @@
 package com.dlqrevive.redrive;
 
 import com.dlqrevive.audit.AuditLogger;
+import com.dlqrevive.cluster.ClusterRegistry;
+import com.dlqrevive.cluster.KafkaCluster;
 import com.dlqrevive.redrive.IdempotencyGuard.ClaimResult;
 import com.dlqrevive.transform.JsonataEngine;
 import com.dlqrevive.transform.TransformationException;
@@ -58,9 +60,10 @@ class RedriveEngineTest {
 
     @BeforeEach
     void setUp() {
-        engine = new RedriveEngine(guard, jsonata, audit, source, servers -> producer);
-        when(source.topicIds(anyString(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID, TARGET, "target-id"));
-        when(source.fetch(anyString(), anyCollection())).thenAnswer(inv -> {
+        engine = new RedriveEngine(guard, jsonata, audit, source,
+                ClusterRegistry.of(new KafkaCluster("local", "localhost:9092", null)), cluster -> producer);
+        when(source.topicIds(any(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID, TARGET, "target-id"));
+        when(source.fetch(any(), anyCollection())).thenAnswer(inv -> {
             Collection<RedriveMessage> asked = inv.getArgument(1);
             Map<RedriveMessage, SourceRecord> found = new HashMap<>();
             asked.forEach(m -> { if (inKafka.containsKey(m)) found.put(m, inKafka.get(m)); });
@@ -89,7 +92,7 @@ class RedriveEngineTest {
 
     private static RedriveRequest request(String expression, RedriveMessage... messages) {
         return RedriveRequest.builder()
-                .bootstrapServers("localhost:9092")
+                .cluster("local")
                 .targetTopic(TARGET)
                 .expression(expression)
                 .messages(List.of(messages))
@@ -203,7 +206,7 @@ class RedriveEngineTest {
     @Test
     @DisplayName("a source topic that does not exist fails every message in it")
     void missingTopic_failsWithReason() {
-        when(source.topicIds(anyString(), anySet())).thenReturn(Map.of(TARGET, "target-id"));
+        when(source.topicIds(any(), anySet())).thenReturn(Map.of(TARGET, "target-id"));
 
         RedriveSummary summary = engine.executeRedrive(request(null, stored(6)));
 
@@ -215,7 +218,7 @@ class RedriveEngineTest {
     @Test
     @DisplayName("a missing target topic fails the whole request with 404 before anything is claimed")
     void missingTarget_is404() {
-        when(source.topicIds(anyString(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID));
+        when(source.topicIds(any(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID));
 
         assertThatThrownBy(() -> engine.executeRedrive(request(null, stored(17))))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
@@ -320,12 +323,26 @@ class RedriveEngineTest {
     @Test
     @DisplayName("Kafka unreachable while re-reading → 504, and the attempt is still audited")
     void kafkaTimeout_translatedAndAudited() {
-        when(source.topicIds(anyString(), anySet())).thenThrow(new TimeoutException("no brokers"));
+        when(source.topicIds(any(), anySet())).thenThrow(new TimeoutException("no brokers"));
 
         assertThatThrownBy(() -> engine.executeRedrive(request(null, stored(16))))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT));
         verify(audit).logRedrive(TARGET, 0, 0, 0, "api-user", "sess-1");
+    }
+
+    @Test
+    @DisplayName("an unknown cluster name is a 404 and nothing is read or produced")
+    void unknownCluster_is404() {
+        RedriveRequest request = request(null, stored(18));
+        request.setCluster("prod");
+
+        assertThatThrownBy(() -> engine.executeRedrive(request))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+                    assertThat(e.getReason()).contains("Unknown cluster 'prod'").contains("local");
+                });
+        verifyNoInteractions(source, producer);
     }
 
     @Test

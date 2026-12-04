@@ -3,34 +3,67 @@
     <mat-card-header>
       <mat-icon mat-card-avatar>electrical_plug</mat-icon>
       <mat-card-title>Connect to Kafka</mat-card-title>
-      <mat-card-subtitle>Configure your Kafka broker connection</mat-card-subtitle>
+      <mat-card-subtitle>Pick a cluster configured on the DLQ Revive server, then a DLQ topic</mat-card-subtitle>
     </mat-card-header>
-    
-    <form [formGroup]="connectForm" (ngSubmit)="onSubmit()">
-      <mat-card-content class="form-content">
-        <mat-form-field appearance="outline" class="full-width">
-          <mat-label>Bootstrap Servers URL</mat-label>
-          <input matInput formControlName="bootstrapServers" placeholder="localhost:9092">
-          <mat-icon matPrefix>dns</mat-icon>
-          <mat-error *ngIf="connectForm.get('bootstrapServers')?.hasError('required')">
-            Bootstrap Servers URL is required
-          </mat-error>
-        </mat-form-field>
 
-        <mat-form-field appearance="outline" class="full-width">
-          <mat-label>Topic Name</mat-label>
-          <input matInput formControlName="topicName" placeholder="dlq-events">
-          <mat-icon matPrefix>topic</mat-icon>
-          <mat-error *ngIf="connectForm.get('topicName')?.hasError('required')">
-            Topic Name is required
-          </mat-error>
-        </mat-form-field>
+    <form (ngSubmit)="connect()">
+      <mat-card-content class="form-content">
+        @if (loadingClusters()) {
+          <div class="status"><mat-spinner diameter="20" /> Loading clusters…</div>
+        } @else if (clusters().length) {
+          <mat-form-field appearance="outline" class="full-width">
+            <mat-label>Cluster</mat-label>
+            <mat-icon matPrefix>dns</mat-icon>
+            <mat-select [value]="cluster()" (selectionChange)="selectCluster($event.value)" name="cluster">
+              @for (c of clusters(); track c.name) {
+                <mat-option [value]="c.name">{{ c.name }} — {{ c.bootstrapServers }}</mat-option>
+              }
+            </mat-select>
+            <mat-hint>Clusters are configured on the server (see docs/configuration.md)</mat-hint>
+          </mat-form-field>
+        }
+
+        @if (cluster()) {
+          @if (loadingTopics()) {
+            <div class="status"><mat-spinner diameter="20" /> Connecting to {{ selectedCluster()?.name }}…</div>
+          } @else if (!error()) {
+            <div class="status ok">
+              <mat-icon>check_circle</mat-icon>
+              Connected — {{ topics().length }} topic{{ topics().length === 1 ? '' : 's' }}
+            </div>
+          }
+
+          <mat-form-field appearance="outline" class="full-width">
+            <mat-label>DLQ topic</mat-label>
+            <mat-icon matPrefix>topic</mat-icon>
+            <input matInput name="topic" [ngModel]="topic()" (ngModelChange)="topic.set($event)"
+                   [matAutocomplete]="topicList" placeholder="e.g. payments.dlq" autocomplete="off">
+            <mat-autocomplete #topicList="matAutocomplete">
+              @for (t of topicOptions(); track t) {
+                <mat-option [value]="t">{{ t }}</mat-option>
+              }
+            </mat-autocomplete>
+          </mat-form-field>
+        }
+
+        @if (error()) {
+          <div class="error-banner" role="alert">
+            <mat-icon>error</mat-icon>
+            <span>{{ error() }}</span>
+          </div>
+        }
       </mat-card-content>
-      
+
       <mat-card-actions>
-        <button mat-flat-button color="primary" type="submit" [disabled]="!connectForm.valid">
+        @if (cluster() && error()) {
+          <button mat-stroked-button type="button" (click)="selectCluster(cluster()!)">
+            <mat-icon>refresh</mat-icon>
+            Retry
+          </button>
+        }
+        <button mat-flat-button color="primary" type="submit" [disabled]="!canConnect()">
           <mat-icon>link</mat-icon>
-          Connect
+          Browse
         </button>
       </mat-card-actions>
     </form>
