@@ -78,6 +78,38 @@ DLQREVIVE_CLUSTERS_SECURE_PROPERTIES_SASL_JAAS_CONFIG='org.apache.kafka.common.s
 
 Cluster names become lowercase this way (`SECURE` → `secure`).
 
+### Schema Registry (Avro, JSON Schema, Protobuf)
+
+Give a cluster a Confluent-compatible Schema Registry (Confluent Platform / Cloud, Redpanda,
+Karapace, Apicurio in ccompat mode):
+
+```yaml
+dlq-revive:
+  clusters:
+    prod-eu:
+      bootstrap-servers: b-1.prod:9096
+      schema-registry:
+        url: https://schema-registry.prod:8081
+        basic-auth-user-info: ${PROD_SR_USER_INFO}   # "user:password" / "API_KEY:API_SECRET"
+```
+
+For the built-in `local` cluster set `SCHEMA_REGISTRY_URL` (and `SCHEMA_REGISTRY_USER_INFO`);
+`docker compose --profile schema-registry` starts one (see the top of `docker-compose.yml`).
+As environment variables for other clusters: `DLQREVIVE_CLUSTERS_<NAME>_SCHEMAREGISTRY_URL`.
+
+Values in the Schema Registry wire format (magic byte `0`, 4-byte schema id) are handled like this:
+
+| Format | Browse / preview / filters | Redrive with a transform | Redrive without a transform |
+|---|---|---|---|
+| Avro | decoded to plain JSON (unions unwrapped, enums as strings, bytes as base64, decimals as numbers) | result is **re-encoded with the same schema id** the message was written with; a field the schema doesn't have, a missing required field or a wrong type fails that message with the JSON path | bytes unchanged |
+| JSON Schema | the JSON payload | the 5-byte header is kept | bytes unchanged |
+| Protobuf | shown as base64, not decoded (yet) | refused | bytes unchanged |
+
+Without a registry, or if the registry is unreachable or doesn't know the id, such values are
+shown as base64 with the reason, and can still be redriven unchanged. Any other value that is not
+valid UTF-8 is shown as base64 too. DLQ Revive only reads schemas; it never registers them, so a
+transform cannot change a message's schema.
+
 ### What DLQ Revive enforces regardless of your properties
 
 Your properties are applied first; these are always set on top, because DLQ Revive's

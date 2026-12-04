@@ -40,7 +40,7 @@ class DLQReaderTest {
     void setUp(EmbeddedKafkaBroker embeddedKafka) {
         brokers = embeddedKafka.getBrokersAsString();
         cluster = new KafkaCluster("test", brokers, null);
-        dlqReader = new DLQReader(new KafkaConnector());
+        dlqReader = new DLQReader(new KafkaConnector(), com.dlqrevive.codec.TestCodecs.noRegistry());
     }
 
     private String newTopic(int partitions) throws Exception {

@@ -45,7 +45,8 @@ public class DlqController {
     /** The clusters this backend is configured for. Bootstrap addresses only — never credentials. */
     @GetMapping("/clusters")
     public List<ClusterInfo> listClusters() {
-        return clusters.all().stream().map(c -> new ClusterInfo(c.name(), c.bootstrapServers())).toList();
+        return clusters.all().stream().map(c -> new ClusterInfo(c.name(), c.bootstrapServers(),
+                c.schemaRegistry() != null)).toList();
     }
 
     /** Topics on a cluster. Doubles as the "test connection" call. */
@@ -110,7 +111,7 @@ public class DlqController {
         return redriveEngine.executeRedriveStream(request, auth.getName());
     }
 
-    public record ClusterInfo(String name, String bootstrapServers) {
+    public record ClusterInfo(String name, String bootstrapServers, boolean schemaRegistry) {
     }
 
     public record TransformPreviewRequest(String expression, String sampleMessage) {

@@ -1,6 +1,7 @@
 package com.dlqrevive.reader;
 
 import com.dlqrevive.cluster.KafkaCluster;
+import com.dlqrevive.codec.ValueCodec;
 import com.dlqrevive.connector.KafkaConnector;
 import com.dlqrevive.connector.KafkaErrors;
 import org.apache.kafka.clients.admin.Admin;
@@ -44,9 +45,11 @@ public class DLQReader {
     private static final int MAX_EMPTY_POLLS = 3;
 
     private final KafkaConnector kafkaConnector;
+    private final ValueCodec codec;
 
-    public DLQReader(KafkaConnector kafkaConnector) {
+    public DLQReader(KafkaConnector kafkaConnector, ValueCodec codec) {
         this.kafkaConnector = kafkaConnector;
+        this.codec = codec;
     }
 
     /**
@@ -107,7 +110,7 @@ public class DLQReader {
         // Hard cap at MAX_PAGE_SIZE — NEVER allow unlimited reads
         int effectiveLimit = Math.max(1, Math.min(limit, MAX_PAGE_SIZE));
 
-        KafkaConsumer<String, String> consumer = openConsumer(cluster, topic + "-" + partition);
+        KafkaConsumer<byte[], byte[]> consumer = openRawConsumer(cluster, topic + "-" + partition);
         try {
             List<PartitionInfo> infos = requireTopic(consumer, topic);
             if (infos.stream().noneMatch(info -> info.partition() == partition)) {
@@ -131,10 +134,11 @@ public class DLQReader {
             // Stop at the page limit or at the end offset measured above. Empty polls are allowed a
             // few retries because the first poll after assign() often returns nothing.
             while (messages.size() < effectiveLimit && emptyPolls < MAX_EMPTY_POLLS) {
-                ConsumerRecords<String, String> records = consumer.poll(POLL_TIMEOUT);
-                for (ConsumerRecord<String, String> record : records.records(tp)) {
+                ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
+                for (ConsumerRecord<byte[], byte[]> record : records.records(tp)) {
                     if (record.offset() >= end || messages.size() >= effectiveLimit) break;
-                    messages.add(DLQMessage.from(record));
+                    messages.add(DLQMessage.from(record, codec.decode(cluster, record.key()),
+                            codec.decode(cluster, record.value())));
                 }
                 if (consumer.position(tp, METADATA_TIMEOUT) >= end) break;
                 if (records.isEmpty()) emptyPolls++;
@@ -166,7 +170,15 @@ public class DLQReader {
         }
     }
 
-    private List<PartitionInfo> requireTopic(KafkaConsumer<String, String> consumer, String topic) {
+    private KafkaConsumer<byte[], byte[]> openRawConsumer(KafkaCluster cluster, String clientId) {
+        try {
+            return kafkaConnector.createRawReadOnlyConsumer(cluster, clientId);
+        } catch (KafkaException e) {
+            throw KafkaErrors.translate(e, cluster);
+        }
+    }
+
+    private List<PartitionInfo> requireTopic(KafkaConsumer<?, ?> consumer, String topic) {
         List<PartitionInfo> infos = consumer.partitionsFor(topic, METADATA_TIMEOUT);
         if (infos == null || infos.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Topic '" + topic + "' does not exist");

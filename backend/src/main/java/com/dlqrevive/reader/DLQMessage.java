@@ -1,5 +1,7 @@
 package com.dlqrevive.reader;
 
+import com.dlqrevive.codec.DecodedValue;
+import com.dlqrevive.codec.ValueFormat;
 import lombok.Builder;
 import lombok.Data;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -9,7 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Represents a single DLQ message with its Kafka metadata.
+ * Represents a single DLQ message with its Kafka metadata. Key and value are decoded for
+ * display ({@link com.dlqrevive.codec.ValueCodec}); redrive always re-reads the original bytes.
  */
 @Data
 @Builder
@@ -21,8 +24,15 @@ public class DLQMessage {
     private String value;
     private long timestamp;
     private Map<String, String> headers;
+    /** How {@link #value} was decoded: TEXT, AVRO, JSON_SCHEMA, PROTOBUF, BINARY (base64) or NULL. */
+    private ValueFormat valueFormat;
+    /** Schema Registry id of the value, if it uses the wire format. */
+    private Integer valueSchemaId;
+    /** Why the value is shown as base64 although it looked decodable, or null. */
+    private String valueNote;
+    private ValueFormat keyFormat;
 
-    public static DLQMessage from(ConsumerRecord<String, String> record) {
+    public static DLQMessage from(ConsumerRecord<?, ?> record, DecodedValue key, DecodedValue value) {
         Map<String, String> headersMap = new LinkedHashMap<>();
         if (record.headers() != null) {
             record.headers().forEach(header ->
@@ -35,8 +45,12 @@ public class DLQMessage {
                 .topic(record.topic())
                 .partition(record.partition())
                 .offset(record.offset())
-                .key(record.key())
-                .value(record.value())
+                .key(key.text())
+                .keyFormat(key.format())
+                .value(value.text())
+                .valueFormat(value.format())
+                .valueSchemaId(value.schemaId())
+                .valueNote(value.note())
                 .timestamp(record.timestamp())
                 .headers(headersMap)
                 .build();

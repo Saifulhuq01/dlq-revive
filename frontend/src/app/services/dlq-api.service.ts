@@ -3,18 +3,48 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 
+export type ValueFormat = 'NULL' | 'TEXT' | 'AVRO' | 'JSON_SCHEMA' | 'PROTOBUF' | 'BINARY';
+
 export interface DlqMessage {
   topic: string;
   partition: number;
   offset: number;
-  key: string;
-  value: string;
+  /** Decoded for display; see keyFormat. */
+  key: string | null;
+  /** JSON for Avro / JSON Schema, the text for TEXT, base64 for PROTOBUF / BINARY, null for a tombstone. */
+  value: string | null;
   timestamp: number;
   headers: Record<string, string | null>;
+  valueFormat?: ValueFormat;
+  valueSchemaId?: number | null;
+  /** Why the value is shown as base64 although it looked decodable. */
+  valueNote?: string | null;
+  keyFormat?: ValueFormat;
 }
+
+/** Short label for a non-text value format, or null for plain text. */
+export function formatLabel(msg: Pick<DlqMessage, 'valueFormat' | 'valueSchemaId'>): string | null {
+  const id = msg.valueSchemaId != null ? ` #${msg.valueSchemaId}` : '';
+  switch (msg.valueFormat) {
+    case 'AVRO': return `Avro${id}`;
+    case 'JSON_SCHEMA': return `JSON Schema${id}`;
+    case 'PROTOBUF': return `Protobuf${id}`;
+    case 'BINARY': return 'binary · base64';
+    case 'NULL': return 'tombstone';
+    default: return null;
+  }
+}
+
+/** Whether a JSONata transform can be applied to this message's value. */
+export function isTransformable(msg: Pick<DlqMessage, 'valueFormat'>): boolean {
+  return !msg.valueFormat || msg.valueFormat === 'TEXT' || msg.valueFormat === 'AVRO' || msg.valueFormat === 'JSON_SCHEMA';
+}
+
 export interface ClusterInfo {
   name: string;
   bootstrapServers: string;
+  /** Whether a Schema Registry is configured for this cluster. */
+  schemaRegistry?: boolean;
 }
 export interface PartitionSummary {
   partition: number;

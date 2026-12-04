@@ -29,7 +29,10 @@ public class ClusterRegistry {
             if (c.getBootstrapServers() == null || c.getBootstrapServers().isBlank()) {
                 throw new IllegalStateException("dlq-revive.clusters." + name + ".bootstrap-servers is required");
             }
-            clusters.put(name, new KafkaCluster(name, c.getBootstrapServers().trim(), c.getProperties()));
+            ClusterProperties.Registry sr = c.getSchemaRegistry();
+            SchemaRegistry registry = sr == null || sr.getUrl() == null || sr.getUrl().isBlank() ? null
+                    : new SchemaRegistry(sr.getUrl(), sr.getBasicAuthUserInfo());
+            clusters.put(name, new KafkaCluster(name, c.getBootstrapServers().trim(), c.getProperties(), registry));
         });
         if (clusters.isEmpty()) {
             throw new IllegalStateException("No Kafka clusters configured. Set KAFKA_BOOTSTRAP_SERVERS or "
@@ -45,6 +48,10 @@ public class ClusterRegistry {
             ClusterProperties.Cluster cfg = new ClusterProperties.Cluster();
             cfg.setBootstrapServers(c.bootstrapServers());
             cfg.setProperties(new LinkedHashMap<>(c.properties()));
+            if (c.schemaRegistry() != null) {
+                cfg.getSchemaRegistry().setUrl(c.schemaRegistry().url());
+                cfg.getSchemaRegistry().setBasicAuthUserInfo(c.schemaRegistry().userInfo());
+            }
             props.getClusters().put(c.name(), cfg);
         }
         return new ClusterRegistry(props);
