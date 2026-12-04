@@ -94,7 +94,8 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8080:8080"
+      # Host port: BACKEND_PORT (default 8080). The UI reaches the backend inside the network either way.
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-dlqrevive}
       DB_USERNAME: ${POSTGRES_USER:-dlqrevive}
@@ -116,7 +117,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "127.0.0.1:4200:80"
+      - "127.0.0.1:${FRONTEND_PORT:-4200}:80"
     networks:
       - dlq-network
 
