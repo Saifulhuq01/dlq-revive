@@ -1,7 +1,8 @@
--- DLQ Revive — PostgreSQL Schema
--- Every statement is idempotent: this file runs on first Postgres init (Docker)
--- AND on every backend startup (spring.sql.init.mode=always), so it also
--- upgrades databases created by older versions.
+-- DLQ Revive — baseline schema.
+-- Before Flyway, this file ran on every startup, so databases created by older versions
+-- already contain some or all of it. Every statement is therefore idempotent, and Flyway is
+-- configured with baseline-on-migrate + baseline-version 0 so this migration still runs (and
+-- upgrades) such a database. New changes go in new V<n>__*.sql files, never here.
 
 CREATE TABLE IF NOT EXISTS redrive_log (
     id BIGSERIAL PRIMARY KEY,

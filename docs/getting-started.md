@@ -2,17 +2,15 @@
 
 ## Prerequisites
 
-- Java 17+
 - Docker & Docker Compose v2 (plugin)
-- Node.js 18+ (for Angular frontend)
-- Maven 3.8+
+- For local development only: Java 17+ and Node.js 20.19+ (Maven is not needed — use `./mvnw`)
 
 ## Quick Start
 
 ### 1. Start Infrastructure
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d
+docker compose up -d kafka postgres
 ```
 
 Wait for all containers to become healthy (~15–20 seconds):
@@ -22,15 +20,21 @@ docker ps --filter name=dlq-
 ```
 
 This starts:
-- **Zookeeper** on `localhost:2181`
-- **Kafka** on `localhost:9092` (external) / `kafka:29092` (internal Docker network)
+- **Kafka** (single-node KRaft) on `localhost:9092` (external) / `kafka:29092` (internal Docker network)
 - **PostgreSQL** on `localhost:5432` (database: `dlqrevive`)
 
 ### 2. Create a Test DLQ Topic
 
 ```bash
-docker exec dlq-kafka kafka-topics --create \
+docker exec dlq-kafka /opt/kafka/bin/kafka-topics.sh --create \
   --topic payments.dlq \
+  --partitions 3 \
+  --replication-factor 1 \
+  --bootstrap-server localhost:9092
+
+# The redrive target must exist too — the broker does not auto-create topics.
+docker exec dlq-kafka /opt/kafka/bin/kafka-topics.sh --create \
+  --topic payments.retry \
   --partitions 3 \
   --replication-factor 1 \
   --bootstrap-server localhost:9092
@@ -41,7 +45,7 @@ docker exec dlq-kafka kafka-topics --create \
 ```bash
 for i in $(seq 1 10); do
   echo "{\"orderId\": \"ORD-$i\", \"amount\": $((RANDOM % 1000)), \"status\": \"FAILED\", \"error\": \"Schema mismatch v2\"}" | \
-  docker exec -i dlq-kafka kafka-console-producer \
+  docker exec -i dlq-kafka /opt/kafka/bin/kafka-console-producer.sh \
     --topic payments.dlq \
     --bootstrap-server localhost:9092
 done
@@ -51,8 +55,11 @@ done
 
 ```bash
 cd backend
-mvn spring-boot:run
+./mvnw spring-boot:run
 ```
+
+The database schema is created and upgraded automatically on startup (Flyway migrations in
+`backend/src/main/resources/db/migration`).
 
 API is now available at `http://localhost:8080`
 
@@ -62,7 +69,7 @@ API is now available at `http://localhost:8080`
 
 ```bash
 cd frontend
-npm install
+npm ci
 npx ng serve
 ```
 
@@ -80,7 +87,7 @@ KAFKA_BOOTSTRAP_SERVERS=kafka:29092
 DB_URL=jdbc:postgresql://postgres:5432/dlqrevive
 ```
 
-See `docker/.env.example` for all available environment variables.
+See `.env.example` for all available environment variables.
 
 ## API Endpoints
 

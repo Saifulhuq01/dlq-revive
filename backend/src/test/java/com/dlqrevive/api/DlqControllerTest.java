@@ -170,7 +170,8 @@ class DlqControllerTest {
         void getMessages_invalidPaging_returns400() throws Exception {
             mockMvc.perform(get("/dlq/payments.dlq/messages")
                             .param("bootstrapServers", "localhost:9092").param("limit", "0"))
-                    .andExpect(status().isBadRequest());
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.startsWith("limit: ")));
             mockMvc.perform(get("/dlq/payments.dlq/messages")
                             .param("bootstrapServers", "localhost:9092").param("partition", "-1"))
                     .andExpect(status().isBadRequest());
@@ -179,6 +180,43 @@ class DlqControllerTest {
                     .andExpect(status().isBadRequest());
 
             verifyNoInteractions(dlqReader);
+        }
+
+        @Test
+        @DisplayName("errors are RFC 7807 problem+json with the reason in 'detail'")
+        void errors_areProblemDetails() throws Exception {
+            when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
+                    .thenThrow(new org.springframework.web.server.ResponseStatusException(
+                            org.springframework.http.HttpStatus.NOT_FOUND, "Topic 'ghost' does not exist"));
+
+            mockMvc.perform(get("/dlq/ghost/messages").param("bootstrapServers", "localhost:9092"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(404))
+                    .andExpect(jsonPath("$.detail").value("Topic 'ghost' does not exist"));
+        }
+
+        @Test
+        @DisplayName("an invalid redrive body names the bad field in 'detail'")
+        void redrive_emptyMessages_returns400WithField() throws Exception {
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/dlq/redrive")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"bootstrapServers\":\"localhost:9092\",\"targetTopic\":\"t\",\"messages\":[]}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("messages: ")));
+        }
+
+        @Test
+        @DisplayName("unexpected exceptions become a generic 500 problem without internals")
+        void unexpectedError_isGeneric500() throws Exception {
+            when(dlqReader.readMessages(anyString(), anyString(), anyInt(), anyLong(), anyInt()))
+                    .thenThrow(new IllegalStateException("secret internal detail"));
+
+            mockMvc.perform(get("/dlq/payments.dlq/messages").param("bootstrapServers", "localhost:9092"))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.detail").value(
+                            org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("secret"))));
         }
     }
 

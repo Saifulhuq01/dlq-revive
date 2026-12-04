@@ -59,7 +59,7 @@ class RedriveEngineTest {
     @BeforeEach
     void setUp() {
         engine = new RedriveEngine(guard, jsonata, audit, source, servers -> producer);
-        when(source.topicIds(anyString(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID));
+        when(source.topicIds(anyString(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID, TARGET, "target-id"));
         when(source.fetch(anyString(), anyCollection())).thenAnswer(inv -> {
             Collection<RedriveMessage> asked = inv.getArgument(1);
             Map<RedriveMessage, SourceRecord> found = new HashMap<>();
@@ -203,13 +203,27 @@ class RedriveEngineTest {
     @Test
     @DisplayName("a source topic that does not exist fails every message in it")
     void missingTopic_failsWithReason() {
-        when(source.topicIds(anyString(), anySet())).thenReturn(Map.of());
+        when(source.topicIds(anyString(), anySet())).thenReturn(Map.of(TARGET, "target-id"));
 
         RedriveSummary summary = engine.executeRedrive(request(null, stored(6)));
 
         assertThat(summary.getFailed()).isEqualTo(1);
         assertThat(summary.getErrors().get(0).reason()).contains("does not exist");
         verify(guard, never()).claim(any(), any());
+    }
+
+    @Test
+    @DisplayName("a missing target topic fails the whole request with 404 before anything is claimed")
+    void missingTarget_is404() {
+        when(source.topicIds(anyString(), anySet())).thenReturn(Map.of(DLQ, TOPIC_ID));
+
+        assertThatThrownBy(() -> engine.executeRedrive(request(null, stored(17))))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+                    assertThat(e.getReason()).contains("Target topic 'payments.retry' does not exist");
+                });
+        verify(guard, never()).claim(any(), any());
+        verify(producer, never()).send(any());
     }
 
     @Test

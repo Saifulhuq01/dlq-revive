@@ -39,6 +39,18 @@ export interface TransformTemplate {
   expression: string;
 }
 
+/**
+ * Human-readable message from a failed API call. The backend returns RFC 7807
+ * problem+json, so the message is in `detail`.
+ */
+export function apiErrorMessage(err: { status?: number; error?: any; message?: string }, fallback = 'Request failed'): string {
+  if (err.status === 0) {
+    return 'Cannot reach the DLQ Revive backend. Is it running?';
+  }
+  const body = err.error;
+  return body?.detail || body?.message || body?.title || err.message || fallback;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -107,7 +119,7 @@ export class DlqApiService {
           let message = `Redrive failed (HTTP ${response.status})`;
           try {
             const body = await response.json();
-            message = body.message || body.detail || body.error || message;
+            message = body.detail || body.message || body.title || message;
           } catch {
             // non-JSON error body: keep the status message
           }

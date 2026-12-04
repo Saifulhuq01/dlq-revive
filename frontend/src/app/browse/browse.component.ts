@@ -10,7 +10,7 @@ import { MatTableModule } from '@angular/material/table';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
-import { DlqApiService, DlqMessage, PartitionSummary } from '../services/dlq-api.service';
+import { DlqApiService, DlqMessage, PartitionSummary, apiErrorMessage } from '../services/dlq-api.service';
 import { ConnectionConfig, ConnectionService } from '../services/connection.service';
 
 /**
@@ -144,11 +144,7 @@ export class BrowseComponent implements OnInit, OnDestroy {
 
   private fail(err: HttpErrorResponse) {
     console.error('Browse request failed', err);
-    this.error.set(
-      err.status === 0
-        ? 'Cannot reach the DLQ Revive backend. Is it running?'
-        : err.error?.message || err.message
-    );
+    this.error.set(apiErrorMessage(err));
     this.isLoading.set(false);
   }
 

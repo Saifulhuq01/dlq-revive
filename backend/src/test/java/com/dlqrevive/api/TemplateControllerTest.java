@@ -42,7 +42,7 @@ class TemplateControllerTest {
     @DisplayName("POST /dlq/templates successfully saves first template")
     void saveTemplate_success() throws Exception {
         when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), anyString())).thenReturn(0);
-        when(jdbcTemplate.update(anyString(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(jdbcTemplate.update(anyString(), any(), any(), any(), any())).thenReturn(1);
 
         mockMvc.perform(post("/dlq/templates")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -61,6 +61,8 @@ class TemplateControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\": \"My Template\", \"expression\": \"$uppercase(status)\"}"))
                 .andExpect(status().isPaymentRequired())
-                .andExpect(jsonPath("$.error").exists());
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(402))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("Free tier limit")));
     }
 }

@@ -6,8 +6,8 @@ on:
     branches: [ main, dev ]
 
 jobs:
-  build-and-test:
-    name: Build & Test
+  backend:
+    name: Backend — build & test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,25 @@ jobs:
           # Reuse ~/.m2 between runs so CI rarely hits Maven Central (avoids 429 rate limits).
           cache: 'maven'
           cache-dependency-path: backend/pom.xml
-      - run: cd backend && mvn -B -ntp test
+      # Testcontainers (PostgreSQL) uses the runner's Docker daemon.
+      - run: cd backend && ./mvnw -B -ntp verify
+
+  frontend:
+    name: Frontend — build & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx ng build
+        working-directory: frontend
+      - run: npx ng test --watch=false
+        working-directory: frontend
 
   docker-build:
     name: Docker Build
@@ -27,3 +45,16 @@ jobs:
       - uses: actions/checkout@v4
       # Builds exactly what the README Quick Start runs, from a clean checkout.
       - run: docker compose build
+
+  # Branch protection on main requires a check named "Build & Test". This job keeps that
+  # name and passes only if both the backend and the frontend jobs passed. ("always()" so
+  # that a failed job makes this fail instead of being skipped, which would count as passing.)
+  build-and-test:
+    name: Build & Test
+    needs: [ backend, frontend ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "backend: ${{ needs.backend.result }}, frontend: ${{ needs.frontend.result }}"
+          test "${{ needs.backend.result }}" = success && test "${{ needs.frontend.result }}" = success
